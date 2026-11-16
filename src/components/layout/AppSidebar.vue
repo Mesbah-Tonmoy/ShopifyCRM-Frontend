@@ -21,6 +21,7 @@ import {
   Sidebar,
   SidebarContent,
   SidebarGroup,
+  SidebarGroupLabel,
   SidebarHeader,
   SidebarMenu,
   SidebarMenuButton,
@@ -45,6 +46,12 @@ type NavItem =
   | (NavLink & { icon: Component; children?: undefined })
   | { title: string; icon: Component; permission?: string; children: NavLink[] };
 
+/** A labelled block of the sidebar, as in the shadcn sidebar examples. */
+interface NavSection {
+  label: string;
+  items: NavItem[];
+}
+
 const route = useRoute();
 const authStore = useAuthStore();
 const appsStore = useAppsStore();
@@ -59,56 +66,85 @@ const link = (title: string, name: string, permission?: string): NavLink => ({
   permission,
 });
 
-const navigation = computed<NavItem[]>(() => {
-  const items: NavItem[] = [
-    { ...link('Dashboard', 'dashboard'), icon: LayoutDashboard },
-    { ...link('Apps', 'apps', 'apps.view'), icon: Blocks },
-    { ...link('Email Templates', 'email-templates', 'email_templates.view'), icon: Mail },
-    { ...link("What's New", 'features', 'features.view'), icon: Sparkles },
-    { ...link('Pricing Plan', 'pricing-plan', 'pricing_plans.view'), icon: CircleDollarSign },
-    { ...link('Integrations', 'integrations', 'integrations.view'), icon: Zap },
-    { ...link('SMTP Setup', 'smtp-setup', 'smtp.view'), icon: Server },
-    { ...link('SES Tenants', 'ses-tenants', 'ses_tenants.view'), icon: Building2 },
+const navigation = computed<NavSection[]>(() => {
+  const sections: NavSection[] = [
     {
-      title: 'Feature Requests',
-      icon: MessageSquareText,
-      children: [
-        link('All Requests', 'feature-requests', 'feature_requests.view'),
-        link('Board Settings', 'board-settings', 'board_settings.edit'),
-      ],
+      label: 'Overview',
+      items: [{ ...link('Dashboard', 'dashboard'), icon: LayoutDashboard }],
     },
     {
-      title: 'Installation List',
-      icon: FolderOpen,
-      permission: 'installations.view',
-      children: [
+      label: 'Apps',
+      items: [
+        { ...link('Apps', 'apps', 'apps.view'), icon: Blocks },
         {
-          title: 'All Installations',
-          to: { name: 'installations' },
-          isActive: route.name === 'installations' && !route.query.app_id,
+          title: 'Installation List',
+          icon: FolderOpen,
+          permission: 'installations.view',
+          children: [
+            {
+              title: 'All Installations',
+              to: { name: 'installations' },
+              isActive: route.name === 'installations' && !route.query.app_id,
+            },
+            ...appsStore.apps.map((app) => ({
+              title: app.app_name,
+              to: { name: 'installations', query: { app_id: app.id } },
+              isActive: route.name === 'installations' && route.query.app_id === String(app.id),
+            })),
+          ],
         },
-        ...appsStore.apps.map((app) => ({
-          title: app.app_name,
-          to: { name: 'installations', query: { app_id: app.id } },
-          isActive: route.name === 'installations' && route.query.app_id === String(app.id),
-        })),
+        { ...link('Pricing Plan', 'pricing-plan', 'pricing_plans.view'), icon: CircleDollarSign },
       ],
     },
     {
-      title: 'Accounts',
-      icon: Users,
-      children: [
-        link('Users', 'accounts-users', 'users.view'),
-        link('Permissions', 'accounts-permissions', 'permissions.view'),
-        link('Roles', 'accounts-roles', 'roles.view'),
+      label: 'Product',
+      items: [
+        {
+          title: 'Feature Requests',
+          icon: MessageSquareText,
+          children: [
+            link('All Requests', 'feature-requests', 'feature_requests.view'),
+            link('Board Settings', 'board-settings', 'board_settings.edit'),
+          ],
+        },
+        { ...link("What's New", 'features', 'features.view'), icon: Sparkles },
+      ],
+    },
+    {
+      label: 'Email',
+      items: [
+        { ...link('Email Templates', 'email-templates', 'email_templates.view'), icon: Mail },
+        { ...link('SMTP Setup', 'smtp-setup', 'smtp.view'), icon: Server },
+        { ...link('SES Tenants', 'ses-tenants', 'ses_tenants.view'), icon: Building2 },
+      ],
+    },
+    {
+      label: 'Settings',
+      items: [
+        { ...link('Integrations', 'integrations', 'integrations.view'), icon: Zap },
+        {
+          title: 'Accounts',
+          icon: Users,
+          children: [
+            link('Users', 'accounts-users', 'users.view'),
+            link('Permissions', 'accounts-permissions', 'permissions.view'),
+            link('Roles', 'accounts-roles', 'roles.view'),
+          ],
+        },
       ],
     },
   ];
 
-  return items
-    .filter((item) => can(item.permission))
-    .map((item) => (item.children ? { ...item, children: item.children.filter((child) => can(child.permission)) } : item))
-    .filter((item) => !item.children || item.children.length > 0);
+  // Drop what the user cannot open; a sub-menu or section left empty disappears with it.
+  return sections
+    .map((section) => ({
+      ...section,
+      items: section.items
+        .filter((item) => can(item.permission))
+        .map((item) => (item.children ? { ...item, children: item.children.filter((child) => can(child.permission)) } : item))
+        .filter((item) => !item.children || item.children.length > 0),
+    }))
+    .filter((section) => section.items.length > 0);
 });
 
 // The theme's sidebar-accent is barely darker than the sidebar and is also the hover
@@ -123,8 +159,8 @@ const hasActiveChild = (item: NavItem) => !!item.children?.some((child) => child
 // Open the sub-menu holding the current page, so it is visible after navigating or reloading.
 watch(
   navigation,
-  (items) => {
-    for (const item of items) {
+  (sections) => {
+    for (const item of sections.flatMap((section) => section.items)) {
       if (hasActiveChild(item)) expanded.value[item.title] = true;
     }
   },
@@ -165,9 +201,11 @@ onMounted(() => {
     </SidebarHeader>
 
     <SidebarContent>
-      <SidebarGroup>
+      <!-- py-2 instead of the default p-4: with the content's gap-2, sections sit 24px apart rather than 40px -->
+      <SidebarGroup v-for="section in navigation" :key="section.label" class="py-2">
+        <SidebarGroupLabel>{{ section.label }}</SidebarGroupLabel>
         <SidebarMenu class="group-data-[collapsible=icon]:items-center">
-          <template v-for="item in navigation" :key="item.title">
+          <template v-for="item in section.items" :key="item.title">
             <Collapsible
               v-if="item.children"
               as-child

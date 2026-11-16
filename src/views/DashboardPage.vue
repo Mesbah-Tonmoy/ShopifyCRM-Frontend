@@ -1,21 +1,8 @@
 <script setup lang="ts">
-import { onMounted, computed, shallowRef, type Component } from 'vue';
-import { useMutationObserver } from '@vueuse/core';
+import { onMounted, computed, type Component } from 'vue';
 import { useDashboardStore } from '@/stores/dashboard';
-import {
-  Chart as ChartJS,
-  CategoryScale,
-  LinearScale,
-  PointElement,
-  LineElement,
-  Title,
-  Tooltip,
-  Legend,
-  Filler,
-  type ChartOptions
-} from 'chart.js';
-import { Line } from 'vue-chartjs';
-import { CircleCheck, Clock, Layers, LayoutGrid, Plus, Users } from '@lucide/vue';
+import { VisArea, VisAxis, VisLine, VisXYContainer } from '@unovis/vue';
+import { Blocks, CircleCheck, Clock, Layers, Plus, Users } from '@lucide/vue';
 import SkeletonLoader from '@/components/common/SkeletonLoader.vue';
 import PageHeader from '@/components/common/PageHeader.vue';
 import AppAlert from '@/components/common/AppAlert.vue';
@@ -23,18 +10,16 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardAction, CardContent, CardFooter, CardHeader, CardTitle } from '@/components/ui/card';
 import { Empty, EmptyHeader, EmptyMedia, EmptyTitle } from '@/components/ui/empty';
+import {
+  ChartContainer,
+  ChartCrosshair,
+  ChartLegendContent,
+  ChartTooltip,
+  ChartTooltipContent,
+  componentToString,
+  type ChartConfig,
+} from '@/components/ui/chart';
 import { toneDotClasses } from '@/lib/tones';
-
-ChartJS.register(
-  CategoryScale,
-  LinearScale,
-  PointElement,
-  LineElement,
-  Title,
-  Tooltip,
-  Legend,
-  Filler
-);
 
 const dashboardStore = useDashboardStore();
 
@@ -45,141 +30,72 @@ onMounted(() => {
 type StatKey = keyof NonNullable<typeof dashboardStore.stats>;
 
 const statTiles: { label: string; to: string; key: StatKey; icon: Component }[] = [
-  { label: 'Total Apps', to: '/apps', key: 'total_apps', icon: LayoutGrid },
+  { label: 'Total Apps', to: '/apps', key: 'total_apps', icon: Blocks },
   { label: 'Installations', to: '/installations', key: 'total_installations', icon: Layers },
   { label: 'Active Stores', to: '/installations', key: 'active_stores', icon: CircleCheck },
   { label: 'Total Users', to: '/accounts/users', key: 'total_users', icon: Users },
 ];
 
-// Chart.js paints on a canvas, which cannot read CSS variables, so the theme
-// tokens are resolved to rgba() strings. Painting the token onto a 1x1 canvas
-// converts any CSS colour (oklch, alpha, ...) into sRGB bytes Chart.js can parse.
-const probe = document.createElement('canvas').getContext('2d', { willReadFrequently: true });
+// One series per app. Keys are CSS-safe ("app0", "app1", …) because the chart turns each into a
+// `--color-<key>` variable; the colours are theme tokens, so the chart follows dark mode by itself.
+// --chart-1 is the lightest shade and faint on a white card, so the mid tones come first.
+const SERIES_COLORS = ['var(--chart-2)', 'var(--chart-4)', 'var(--chart-3)', 'var(--chart-5)', 'var(--chart-1)'];
 
-const themeColor = (token: string, alpha = 1): string => {
-  const value = getComputedStyle(document.documentElement).getPropertyValue(token).trim();
-  if (!probe || !value) return value;
+type ChartRow = { index: number; label: string } & { [key: `app${number}`]: number };
 
-  probe.clearRect(0, 0, 1, 1);
-  probe.fillStyle = value;
-  probe.fillRect(0, 0, 1, 1);
-  const [r = 0, g = 0, b = 0, a = 255] = probe.getImageData(0, 0, 1, 1).data;
+const seriesKeys = computed(() => dashboardStore.chartData.map((_, i) => `app${i}` as const));
 
-  return `rgba(${r}, ${g}, ${b}, ${Number(((a / 255) * alpha).toFixed(3))})`;
-};
-
-// --chart-1 is the lightest shade and faint on a white card, so start from the mid tones.
-const SERIES_TOKENS = ['--chart-2', '--chart-4', '--chart-3', '--chart-5', '--chart-1'];
-
-const readPalette = () => ({
-  series: SERIES_TOKENS.map((token) => ({ line: themeColor(token), fill: themeColor(token, 0.1) })),
-  surface: themeColor('--card'),
-  border: themeColor('--border'),
-  mutedForeground: themeColor('--muted-foreground'),
-  popover: themeColor('--popover'),
-  popoverForeground: themeColor('--popover-foreground'),
-});
-
-// Re-resolve the tokens when the theme class on <html> changes (dark mode).
-const palette = shallowRef(readPalette());
-
-useMutationObserver(
-  document.documentElement,
-  () => {
-    palette.value = readPalette();
-  },
-  { attributes: true, attributeFilter: ['class', 'data-theme'] }
+const chartConfig = computed<ChartConfig>(() =>
+  Object.fromEntries(
+    dashboardStore.chartData.map((dataset, i) => [
+      `app${i}`,
+      { label: dataset.app_name, color: SERIES_COLORS[i % SERIES_COLORS.length] },
+    ])
+  )
 );
 
-const chartData = computed(() => {
-  // Get all unique dates from all apps to build the labels
-  const allDates = new Set<string>();
-  dashboardStore.chartData.forEach(dataset => {
-    dataset.data.forEach(item => allDates.add(item.date));
+// Every app carries the same 30 days ("Nov 01" …), so a day's index is its x position.
+const chartRows = computed<ChartRow[]>(() => {
+  const days = dashboardStore.chartData[0]?.data ?? [];
+  return days.map((day, index) => {
+    const row: ChartRow = { index, label: day.date };
+    dashboardStore.chartData.forEach((dataset, i) => {
+      row[`app${i}`] = dataset.data[index]?.count ?? 0;
+    });
+    return row;
   });
-
-  const labels = Array.from(allDates);
-
-  const { series, surface } = palette.value;
-
-  const datasets = dashboardStore.chartData.map((dataset, index) => {
-    const color = series[index % series.length]!; // Non-null assertion since modulo ensures valid index
-    return {
-      label: dataset.app_name,
-      backgroundColor: color.fill,
-      borderColor: color.line,
-      pointBackgroundColor: color.line,
-      pointBorderColor: surface,
-      pointHoverBackgroundColor: surface,
-      pointHoverBorderColor: color.line,
-      fill: true,
-      tension: 0.4,
-      data: dataset.data.map(item => item.count)
-    };
-  });
-
-  return { labels, datasets };
 });
 
-const chartOptions = computed<ChartOptions<'line'>>(() => {
-  const { border, mutedForeground, popover, popoverForeground } = palette.value;
+const x = (row: ChartRow) => row.index;
+const value = (row: ChartRow, i: number) => row[`app${i}`] ?? 0;
 
-  return {
-    responsive: true,
-    maintainAspectRatio: false,
-    plugins: {
-      legend: {
-        display: true,
-        position: 'top',
-        align: 'end',
-        labels: {
-          usePointStyle: true,
-          boxWidth: 6,
-          padding: 20,
-          color: mutedForeground,
-          font: {
-            size: 11
-          }
-        }
-      },
-      tooltip: {
-        mode: 'index',
-        intersect: false,
-        backgroundColor: popover,
-        titleColor: popoverForeground,
-        bodyColor: popoverForeground,
-        borderColor: border,
-        borderWidth: 1,
-      }
-    },
-    scales: {
-      y: {
-        beginAtZero: true,
-        border: {
-          color: border
-        },
-        grid: {
-          color: border
-        },
-        ticks: {
-          stepSize: 1,
-          color: mutedForeground
-        }
-      },
-      x: {
-        border: {
-          color: border
-        },
-        grid: {
-          display: false
-        },
-        ticks: {
-          color: mutedForeground
-        }
-      }
-    }
-  };
-});
+// Areas stack; each outline sits on the running total of the series below it.
+const areaY = computed(() => seriesKeys.value.map((_, i) => (row: ChartRow) => value(row, i)));
+const lineY = computed(() =>
+  seriesKeys.value.map((_, i) => (row: ChartRow) => {
+    let total = 0;
+    for (let j = 0; j <= i; j++) total += value(row, j);
+    return total;
+  })
+);
+
+const seriesColor = (i: number) => `var(--color-app${i})`;
+
+// Vertical fade for each area, as in the shadcn area-chart examples.
+const svgDefs = computed(() =>
+  seriesKeys.value
+    .map(
+      (key) => `
+        <linearGradient id="fill-${key}" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="5%" stop-color="var(--color-${key})" stop-opacity="0.6" />
+          <stop offset="95%" stop-color="var(--color-${key})" stop-opacity="0.05" />
+        </linearGradient>`
+    )
+    .join('')
+);
+
+const dayLabel = (index: number | Date) => chartRows.value[Number(index)]?.label ?? '';
+const wholeNumber = (tick: number | Date) => (Number.isInteger(Number(tick)) ? String(tick) : '');
 </script>
 
 <template>
@@ -229,12 +145,36 @@ const chartOptions = computed<ChartOptions<'line'>>(() => {
           </CardAction>
         </CardHeader>
         <CardContent>
-          <div class="h-[300px] w-full">
-            <div v-if="dashboardStore.loading" class="h-full w-full flex items-center justify-center">
-              <SkeletonLoader width="100%" height="100%" />
-            </div>
-            <Line v-else :data="chartData" :options="chartOptions" />
+          <div v-if="dashboardStore.loading" class="h-[300px] w-full">
+            <SkeletonLoader width="100%" height="100%" />
           </div>
+          <ChartContainer v-else-if="chartRows.length" :config="chartConfig" class="aspect-auto h-[300px] w-full" cursor>
+            <VisXYContainer :data="chartRows" :svg-defs="svgDefs" :margin="{ left: -24 }">
+              <VisArea :x="x" :y="areaY" :color="(_: ChartRow, i: number) => `url(#fill-app${i})`" :opacity="0.8" />
+              <VisLine :x="x" :y="lineY" :color="(_: ChartRow, i: number) => seriesColor(i)" :line-width="1.5" />
+              <VisAxis
+                type="x"
+                :x="x"
+                :tick-line="false"
+                :domain-line="false"
+                :grid-line="false"
+                :num-ticks="6"
+                :tick-format="dayLabel"
+              />
+              <VisAxis type="y" :num-ticks="4" :tick-line="false" :domain-line="false" :tick-format="wholeNumber" />
+              <ChartTooltip />
+              <ChartCrosshair
+                :template="componentToString(chartConfig, ChartTooltipContent, { labelFormatter: dayLabel })"
+                :color="(_: ChartRow, i: number) => seriesColor(i)"
+              />
+            </VisXYContainer>
+            <ChartLegendContent />
+          </ChartContainer>
+          <Empty v-else class="h-[300px]">
+            <EmptyHeader>
+              <EmptyTitle>No apps connected yet</EmptyTitle>
+            </EmptyHeader>
+          </Empty>
         </CardContent>
       </Card>
 

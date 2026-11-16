@@ -20,12 +20,16 @@ export default defineConfigWithVueTs(
   vueTsConfigs.recommended,
   skipFormatting,
 
-  // shadcn-vue generated primitives use single-word names (Button, Input, ...)
+  // shadcn-vue generated code: single-word names (Button, Input, ...), and the chart
+  // helpers ship with loose types. The CLI regenerates these files, so rules are relaxed
+  // here rather than the files being hand-edited.
   {
     name: 'app/shadcn-ui',
-    files: ['src/components/ui/**/*.vue'],
+    files: ['src/components/ui/**/*.{ts,vue}'],
     rules: {
       'vue/multi-word-component-names': 'off',
+      '@typescript-eslint/no-explicit-any': 'off',
+      '@typescript-eslint/no-unused-vars': 'off',
     },
   },
 )

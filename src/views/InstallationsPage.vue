@@ -354,6 +354,11 @@ const getPlanDetails = (appPlan: string | null) => {
   return { name: appPlan || 'No plan', isDetailed: false };
 };
 
+// Each row's plan parsed once, instead of on every read in the template.
+const installationRows = computed(() =>
+  paginatedInstallations.value.map((installation) => ({ installation, plan: getPlanDetails(installation.app_plan) }))
+);
+
 const getShopifyPlan = (shopifyPlan: string | null) => {
   if (!shopifyPlan) return 'N/A';
   return shopifyPlan;
@@ -589,7 +594,7 @@ const getShopifyPlan = (shopifyPlan: string | null) => {
                   <TableCell class="px-6 py-4"><SkeletonLoader width="100px" height="16px" /></TableCell>
                 </TableRow>
               </template>
-              <TableRow v-else v-for="installation in paginatedInstallations" :key="installation.id">
+              <TableRow v-else v-for="{ installation, plan } in installationRows" :key="installation.id">
                 <TableCell v-if="!appId" class="px-6 py-4 font-medium text-foreground">
                   {{ installation.app?.app_name || 'N/A' }}
                 </TableCell>
@@ -623,19 +628,21 @@ const getShopifyPlan = (shopifyPlan: string | null) => {
                   {{ installation.email }}
                 </TableCell>
                 <TableCell class="px-6 py-4 whitespace-normal">
-                  <div v-if="getPlanDetails(installation.app_plan)" class="flex flex-col gap-1.5">
+                  <div v-if="plan" class="flex flex-col gap-1.5">
                     <StatusBadge tone="info">
-                      {{ getPlanDetails(installation.app_plan)?.name }}
+                      {{ plan.name }}
                     </StatusBadge>
-                    <template v-if="getPlanDetails(installation.app_plan)?.isDetailed">
+                    <template v-if="plan.isDetailed">
+                      <!-- Some apps' plan data has no status: show no pill rather than an empty one -->
                       <StatusBadge
-                        :tone="getPlanDetails(installation.app_plan)?.status?.toLowerCase() === 'cancelled' ? 'danger' : 'info'"
+                        v-if="plan.status"
+                        :tone="plan.status.toLowerCase() === 'cancelled' ? 'danger' : 'info'"
                         class="text-[10px] capitalize"
                       >
-                        {{ getPlanDetails(installation.app_plan)?.status?.toLowerCase() }}
+                        {{ plan.status.toLowerCase() }}
                       </StatusBadge>
-                      <StatusBadge v-if="getPlanDetails(installation.app_plan)?.validity" tone="info" class="text-[10px]">
-                        Valid until {{ getPlanDetails(installation.app_plan)?.validity }}
+                      <StatusBadge v-if="plan.validity" tone="info" class="text-[10px]">
+                        Valid until {{ plan.validity }}
                       </StatusBadge>
                     </template>
                   </div>
