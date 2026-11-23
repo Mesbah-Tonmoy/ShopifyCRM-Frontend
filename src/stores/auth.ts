@@ -1,57 +1,68 @@
 import { defineStore } from 'pinia';
 import { ref, computed } from 'vue';
-import { apiService } from '@/config/api';
-import type { User, LoginCredentials, RegisterData, AuthResponse } from '@/types';
+import { apiService, type ApiError } from '@/config/api';
+import type { User, LoginCredentials, LoginResponse, TwoFactorMethod } from '@/types';
 
+/** Where sign-in stands while a verification code is awaited. */
+export interface PendingTwoFactor {
+  method: TwoFactorMethod;
+  emailHint: string | null;
+  remember: boolean;
+}
+
+/**
+ * The signed-in user. The session itself lives in an httpOnly cookie the
+ * browser manages; this store only knows who the API says is signed in.
+ */
 export const useAuthStore = defineStore('auth', () => {
   const user = ref<User | null>(null);
-  const token = ref<string | null>(localStorage.getItem('token'));
   const loading = ref(false);
   const error = ref<string | null>(null);
+  const pendingTwoFactor = ref<PendingTwoFactor | null>(null);
+  /** Whether /api/user has been asked once since the page loaded. */
+  const initialized = ref(false);
 
-  const isAuthenticated = computed(() => !!token.value && !!user.value);
+  const isAuthenticated = computed(() => !!user.value);
+  const security = computed(() => user.value?.security ?? null);
 
-  const login = async (credentials: LoginCredentials) => {
-    console.log('Test Login attempt with:', credentials);
+  const setUser = (value: User | null) => {
+    user.value = value;
+    initialized.value = true;
+  };
+
+  /**
+   * Returns 'ok' when signed in, 'two_factor' when a code is needed next,
+   * or 'error' (with `error` set).
+   */
+  const login = async (credentials: LoginCredentials): Promise<'ok' | 'two_factor' | 'error'> => {
     try {
       loading.value = true;
       error.value = null;
 
-      const response = await apiService.post<AuthResponse>('/login', credentials, false);
+      const { data } = await apiService.post<LoginResponse>('/login', credentials);
 
-      token.value = response.data.token;
-      user.value = response.data.user;
+      if (data.two_factor_required) {
+        pendingTwoFactor.value = {
+          method: data.method,
+          emailHint: data.email_hint,
+          remember: credentials.remember,
+        };
+        return 'two_factor';
+      }
 
-      localStorage.setItem('token', response.data.token);
-
-      return true;
+      setUser(data.user);
+      return 'ok';
     } catch (err: unknown) {
-      error.value = (err as Error).message || 'Login failed';
-      return false;
+      const apiError = err as ApiError;
+      error.value = apiError.errors?.email?.[0] || apiError.message || 'Login failed';
+      return 'error';
     } finally {
       loading.value = false;
     }
   };
 
-  const register = async (data: RegisterData) => {
-    try {
-      loading.value = true;
-      error.value = null;
-
-      const response = await apiService.post<AuthResponse>('/register', data, false);
-
-      token.value = response.data.token;
-      user.value = response.data.user;
-
-      localStorage.setItem('token', response.data.token);
-
-      return true;
-    } catch (err: unknown) {
-      error.value = (err as Error).message || 'Registration failed';
-      return false;
-    } finally {
-      loading.value = false;
-    }
+  const cancelTwoFactor = () => {
+    pendingTwoFactor.value = null;
   };
 
   const logout = async () => {
@@ -61,26 +72,31 @@ export const useAuthStore = defineStore('auth', () => {
       console.error('Logout error:', err);
     } finally {
       user.value = null;
-      token.value = null;
-      localStorage.removeItem('token');
+      pendingTwoFactor.value = null;
     }
   };
 
+  /** Ask the API who is signed in. A 401 just means nobody. */
   const fetchUser = async () => {
     try {
       const response = await apiService.get<User>('/user');
-      user.value = response.data;
-    } catch (err: unknown) {
-      console.error('Fetch user error:', err);
-      // If token is invalid, logout
-      await logout();
+      setUser(response.data);
+    } catch {
+      setUser(null);
     }
   };
 
+  /** Called by the router before each navigation; hits the API only once. */
   const checkAuth = async () => {
-    if (token.value && !user.value) {
+    if (!initialized.value) {
       await fetchUser();
     }
+  };
+
+  /** The session ended under us (expired, or signed out from another device). */
+  const sessionExpired = () => {
+    user.value = null;
+    pendingTwoFactor.value = null;
   };
 
   const hasPermission = (permissionSlug: string): boolean => {
@@ -93,15 +109,19 @@ export const useAuthStore = defineStore('auth', () => {
 
   return {
     user,
-    token,
     loading,
     error,
+    pendingTwoFactor,
+    initialized,
     isAuthenticated,
+    security,
     login,
-    register,
+    cancelTwoFactor,
     logout,
+    setUser,
     fetchUser,
     checkAuth,
+    sessionExpired,
     hasPermission,
   };
 });

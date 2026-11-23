@@ -2,13 +2,13 @@
 import { ref, onMounted, computed } from 'vue';
 import { aclService, type User, type Role } from '@/services/aclService';
 import { useAuthStore } from '@/stores/auth';
-import { Plus, Pencil, Trash2 } from '@lucide/vue';
+import { Plus, Pencil, Trash2, MailPlus, ShieldOff, ShieldCheck } from '@lucide/vue';
 import { Button } from '@/components/ui/button';
 import { Spinner } from '@/components/ui/spinner';
 import { Card, CardContent } from '@/components/ui/card';
 import { Table, TableBody, TableCell, TableEmpty, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
-import { Field, FieldGroup, FieldLabel, FieldLegend, FieldSet } from '@/components/ui/field';
+import { Field, FieldDescription, FieldGroup, FieldLabel, FieldLegend, FieldSet } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
 import { Checkbox } from '@/components/ui/checkbox';
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
@@ -21,6 +21,7 @@ import { toast } from '@/utils/toast';
 import { confirmDialog } from '@/utils/confirm';
 import { errorMessage } from '@/utils/errors';
 import { toggleInList } from '@/lib/list';
+import { formatRelative } from '@/utils/date';
 
 const users = ref<User[]>([]);
 const rolesList = ref<Role[]>([]);
@@ -69,12 +70,13 @@ const filteredUsers = computed(() => {
 // Modal state
 const showModal = ref(false);
 const isEditing = ref(false);
-const currentUser = ref<Partial<User & { password?: string, role_ids: number[] }>>({
+const currentUser = ref<Partial<User & { role_ids: number[] }>>({
   name: '',
   email: '',
-  password: '',
   role_ids: []
 });
+
+const isSelf = (user: User) => user.id === authStore.user?.id;
 
 const fetchUsers = async () => {
   loading.value = true;
@@ -112,7 +114,6 @@ const openAddModal = () => {
   currentUser.value = {
     name: '',
     email: '',
-    password: '',
     role_ids: []
   };
   showModal.value = true;
@@ -136,7 +137,6 @@ const saveUser = async () => {
       name: currentUser.value.name,
       email: currentUser.value.email,
       roles: currentUser.value.role_ids,
-      password: currentUser.value.password
     };
 
     let response;
@@ -145,6 +145,8 @@ const saveUser = async () => {
     } else {
       response = await aclService.createUser(payload);
     }
+
+    if (!response) return; // password prompt cancelled
 
     if (response.success) {
       toast.success(response.message || 'User saved');
@@ -183,13 +185,41 @@ const deleteUser = async (id: number) => {
   }
 };
 
-const generatePassword = () => {
-  const chars = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789!@#$%^&*()_+';
-  let password = '';
-  for (let i = 0; i < 12; i++) {
-    password += chars.charAt(Math.floor(Math.random() * chars.length));
+const busyUserId = ref<number | null>(null);
+
+const resendInvite = async (user: User) => {
+  busyUserId.value = user.id;
+  try {
+    const response = await aclService.resendInvite(user.id);
+    toast.success(response.message || 'Invite sent', { description: 'The previous link no longer works.' });
+    fetchUsers();
+  } catch (error) {
+    toast.error('Error', { description: errorMessage(error, 'Failed to resend the invite') });
+  } finally {
+    busyUserId.value = null;
   }
-  currentUser.value.password = password;
+};
+
+const resetTwoFactor = async (user: User) => {
+  const { confirmed } = await confirmDialog({
+    title: `Turn off two-step verification for ${user.name}?`,
+    description: 'Use this when they have lost their phone and their recovery codes. They will sign in with their password alone, can set it up again, and are emailed about the change.',
+    confirmText: 'Turn it off',
+    destructive: true,
+  });
+  if (!confirmed) return;
+
+  busyUserId.value = user.id;
+  try {
+    const response = await aclService.resetTwoFactor(user.id);
+    if (!response) return;
+    toast.success(response.message || 'Two-step verification turned off');
+    fetchUsers();
+  } catch (error) {
+    toast.error('Error', { description: errorMessage(error, 'Failed to turn off two-step verification') });
+  } finally {
+    busyUserId.value = null;
+  }
 };
 </script>
 
@@ -251,6 +281,7 @@ const generatePassword = () => {
             <TableHead class="px-6">Name</TableHead>
             <TableHead class="px-6">Email</TableHead>
             <TableHead class="px-6">Roles</TableHead>
+            <TableHead class="px-6">Status</TableHead>
             <TableHead class="px-6 text-right">Action</TableHead>
           </TableRow>
         </TableHeader>
@@ -272,6 +303,9 @@ const generatePassword = () => {
                   <SkeletonLoader width="70px" height="24px" custom-class="rounded-full" />
                 </div>
               </TableCell>
+              <TableCell class="px-6 py-4">
+                <SkeletonLoader width="90px" height="24px" custom-class="rounded-full" />
+              </TableCell>
               <TableCell class="px-6 py-4 text-right">
                 <div class="flex items-center justify-end gap-2">
                   <SkeletonLoader width="80px" height="34px" custom-class="rounded-lg" />
@@ -280,7 +314,7 @@ const generatePassword = () => {
               </TableCell>
             </TableRow>
           </template>
-          <TableEmpty v-else-if="filteredUsers.length === 0" :colspan="4" class="text-muted-foreground italic">
+          <TableEmpty v-else-if="filteredUsers.length === 0" :colspan="5" class="text-muted-foreground italic">
             No users found match your criteria
           </TableEmpty>
           <template v-else>
@@ -299,8 +333,47 @@ const generatePassword = () => {
                   </StatusBadge>
                 </div>
               </TableCell>
+              <TableCell class="px-6 py-4">
+                <div class="flex flex-col items-start gap-1">
+                  <div class="flex flex-wrap items-center gap-1">
+                    <StatusBadge v-if="user.invite_expired" tone="danger" dot>Invite expired</StatusBadge>
+                    <StatusBadge v-else-if="user.status === 'invited'" tone="warning" dot>Invite pending</StatusBadge>
+                    <StatusBadge v-else tone="success" dot>Active</StatusBadge>
+                    <StatusBadge v-if="user.two_factor_enabled" tone="neutral" title="Two-step verification is on">
+                      <ShieldCheck class="size-3" />2FA
+                    </StatusBadge>
+                  </div>
+                  <span class="text-xs text-muted-foreground">
+                    <template v-if="user.status === 'invited'">
+                      Sent {{ formatRelative(user.invited_at, 'earlier') }}<template v-if="user.invite_expired"> · resend it</template>
+                    </template>
+                    <template v-else-if="user.last_login_at">Last sign-in {{ formatRelative(user.last_login_at) }}</template>
+                    <template v-else>Never signed in</template>
+                  </span>
+                </div>
+              </TableCell>
               <TableCell class="px-6 py-4 text-right text-sm">
                 <div class="flex items-center justify-end gap-2">
+                  <Button
+                    v-if="user.status === 'invited' && authStore.hasPermission('users.add')"
+                    variant="outline"
+                    size="sm"
+                    :disabled="busyUserId === user.id"
+                    @click="resendInvite(user)"
+                  >
+                    <Spinner v-if="busyUserId === user.id" />
+                    <MailPlus v-else />Resend invite
+                  </Button>
+                  <Button
+                    v-if="user.two_factor_enabled && !isSelf(user) && authStore.hasPermission('users.edit')"
+                    variant="outline"
+                    size="sm"
+                    title="Turn off two-step verification (lost phone)"
+                    :disabled="busyUserId === user.id"
+                    @click="resetTwoFactor(user)"
+                  >
+                    <ShieldOff />Reset 2FA
+                  </Button>
                   <Button
                     v-if="authStore.hasPermission('users.edit')"
                     variant="outline"
@@ -310,7 +383,7 @@ const generatePassword = () => {
                     <Pencil />Edit
                   </Button>
                   <Button
-                    v-if="authStore.hasPermission('users.edit')"
+                    v-if="authStore.hasPermission('users.edit') && !isSelf(user)"
                     variant="destructive"
                     size="sm"
                     @click="user.id && deleteUser(user.id)"
@@ -341,21 +414,9 @@ const generatePassword = () => {
             <Field>
               <FieldLabel for="userEmail">Email Address</FieldLabel>
               <Input id="userEmail" name="email" v-model="currentUser.email" type="email" required />
-            </Field>
-            <Field v-if="!isEditing" class="gap-1.5">
-              <FieldLabel for="userPassword">Password</FieldLabel>
-              <Input id="userPassword" name="password" v-model="currentUser.password" type="text" required />
-              <div>
-                <Button
-                  type="button"
-                  variant="link"
-                  size="xs"
-                  class="h-auto p-0"
-                  @click="generatePassword"
-                >
-                  Generate Password
-                </Button>
-              </div>
+              <FieldDescription v-if="!isEditing">
+                We'll email them a link to choose their own password. It expires in 72 hours.
+              </FieldDescription>
             </Field>
             <FieldSet class="gap-3">
               <FieldLegend variant="label" class="mb-2">Roles</FieldLegend>
@@ -376,11 +437,11 @@ const generatePassword = () => {
             <Button type="button" variant="outline" class="flex-1" @click="showModal = false">Cancel</Button>
             <Button
               type="submit"
-              :disabled="isSaving || !currentUser.name || !currentUser.email || (!isEditing && !currentUser.password)"
+              :disabled="isSaving || !currentUser.name || !currentUser.email"
               class="flex-1"
             >
               <Spinner v-if="isSaving" />
-              {{ isSaving ? (isEditing ? 'Updating...' : 'Creating...') : (isEditing ? 'Update User' : 'Create User') }}
+              {{ isSaving ? (isEditing ? 'Updating...' : 'Sending invite...') : (isEditing ? 'Update User' : 'Send Invite') }}
             </Button>
           </DialogFooter>
         </form>

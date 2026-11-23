@@ -1,5 +1,6 @@
 import Echo from 'laravel-echo';
 import Pusher, { type Channel, type ChannelAuthorizationCallback } from 'pusher-js';
+import { apiService, BACKEND_URL } from '@/config/api';
 
 declare global {
     interface Window {
@@ -17,29 +18,28 @@ const echo = new Echo({
     wssPort: import.meta.env.VITE_REVERB_PORT ?? 443,
     forceTLS: (import.meta.env.VITE_REVERB_SCHEME ?? 'https') === 'https',
     enabledTransports: ['ws', 'wss'],
+    // Private channels are authorised with the same cookie session as the
+    // rest of the SPA, so the request carries cookies and the CSRF header.
     authorizer: (channel: Channel) => {
         return {
             authorize: (socketId: string, callback: ChannelAuthorizationCallback) => {
-                const token = localStorage.getItem('token');
-                fetch(`${import.meta.env.VITE_BACKEND_URL}/api/broadcasting/auth`, {
-                    method: 'POST',
-                    headers: {
-                        'Content-Type': 'application/json',
-                        'Accept': 'application/json',
-                        'Authorization': `Bearer ${token}`
-                    },
-                    body: JSON.stringify({
-                        socket_id: socketId,
-                        channel_name: channel.name
+                apiService.writeHeaders()
+                    .then(headers => fetch(`${BACKEND_URL}/api/broadcasting/auth`, {
+                        method: 'POST',
+                        credentials: 'include',
+                        headers,
+                        body: JSON.stringify({
+                            socket_id: socketId,
+                            channel_name: channel.name
+                        })
+                    }))
+                    .then(response => response.json())
+                    .then(data => {
+                        callback(null, data);
                     })
-                })
-                .then(response => response.json())
-                .then(data => {
-                    callback(null, data);
-                })
-                .catch(error => {
-                    callback(error, null);
-                });
+                    .catch(error => {
+                        callback(error, null);
+                    });
             }
         };
     },

@@ -15,15 +15,41 @@ export interface Role {
   permissions?: Permission[];
 }
 
+/** The signed-in user's own account setup, as /api/user reports it. */
+export interface SecuritySummary {
+  has_password: boolean;
+  /** Has never chosen their own password (an admin typed it, or Google-only). */
+  must_set_password: boolean;
+  two_factor_enabled: boolean;
+  two_factor_method: TwoFactorMethod | null;
+  /** Policy makes this account turn 2FA on before using the CRM. */
+  two_factor_required: boolean;
+  /** Can change users/roles/permissions and has no 2FA yet. */
+  two_factor_recommended: boolean;
+  recovery_codes_left: number;
+  password_set_at: string | null;
+}
+
+export type TwoFactorMethod = 'totp' | 'email';
+
 export interface User {
   id: number;
   name: string;
   email: string;
   image?: string;
   email_verified_at: string | null;
+  /** 'invited' until they choose a password from their invite link. */
+  status?: 'invited' | 'active';
+  /** The invite link has run out; it needs resending. */
+  invite_expired?: boolean;
+  two_factor_enabled?: boolean;
+  invited_at?: string | null;
+  last_login_at?: string | null;
   roles?: Role[];
   created_at: string;
   updated_at: string;
+  /** Only on the signed-in user. */
+  security?: SecuritySummary;
 }
 
 export interface App {
@@ -86,17 +112,16 @@ export interface LoginCredentials {
   remember: boolean;
 }
 
-export interface RegisterData {
-  name: string;
-  email: string;
-  password: string;
-  password_confirmation: string;
-}
-
-export interface AuthResponse {
-  user: User;
-  token: string;
-}
+/** /api/login: either signed in, or waiting for a verification code. */
+export type LoginResponse =
+  | { user: User; two_factor_required?: undefined }
+  | {
+      two_factor_required: true;
+      method: TwoFactorMethod;
+      /** Masked address the code went to, for the email method. */
+      email_hint: string | null;
+      expires_in: number;
+    };
 
 export interface AppStats {
   total_installations: number;

@@ -5,43 +5,26 @@ import { useAuthStore } from '@/stores/auth';
 import { LoadingIcon } from '@/components/icons';
 import { Card, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 
+/**
+ * Where Google sign-in lands. The API has already started the session (an
+ * httpOnly cookie), so all that is left is to ask who is signed in.
+ */
 const route = useRoute();
 const router = useRouter();
 const authStore = useAuthStore();
 
 onMounted(async () => {
-  const token = route.query.token as string;
+  if (route.query.error) {
+    router.replace({ name: 'login', query: { error: String(route.query.error) } });
+    return;
+  }
 
-  if (token) {
-    try {
-      // 1. Set the token in the store and localStorage
-      authStore.token = token;
-      localStorage.setItem('token', token);
+  await authStore.fetchUser();
 
-      // 2. Fetch the user info to complete the authentication state
-      // This will also verify if the token is valid
-      await authStore.fetchUser();
-      
-      // 3. Redirect to dashboard on success
-      router.push({ name: 'dashboard' });
-    } catch (error) {
-      console.error('Failed to authenticate after Google redirect:', error);
-      // If fetching user fails, clear everything and go back to login
-      localStorage.removeItem('token');
-      authStore.token = null;
-      router.push({ 
-        name: 'login', 
-        query: { error: 'Session initialization failed. Please try again.' } 
-      });
-    }
+  if (authStore.isAuthenticated) {
+    router.replace({ name: 'dashboard' });
   } else {
-    // No token found in URL, possibly an error passed from backend
-    const errorMsg = route.query.error as string || 'Authentication failed. No token received.';
-    console.error('Auth Callback Error:', errorMsg);
-    router.push({ 
-      name: 'login', 
-      query: { error: errorMsg } 
-    });
+    router.replace({ name: 'login', query: { error: 'Sign-in could not be completed. Please try again.' } });
   }
 });
 </script>

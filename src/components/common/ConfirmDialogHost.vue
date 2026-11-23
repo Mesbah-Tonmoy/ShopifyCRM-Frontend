@@ -1,5 +1,8 @@
 <template>
-  <AlertDialog :open="!!current" @update:open="onOpenChange">
+  <!-- Keyed per prompt: a prompt opened while the previous one is still
+       animating closed (e.g. "wrong password, try again") gets a fresh dialog.
+       Reusing the closing one left its overlay stacked over the new input. -->
+  <AlertDialog :key="promptKey" :open="!!current" @update:open="onOpenChange">
     <AlertDialogContent v-if="current" :class="current.wide && 'sm:max-w-xl'">
       <AlertDialogHeader>
         <AlertDialogTitle>{{ current.title }}</AlertDialogTitle>
@@ -27,7 +30,16 @@
               <SelectItem v-for="option in input.options" :key="option.value" :value="option.value">{{ option.label }}</SelectItem>
             </SelectContent>
           </Select>
-          <Input v-else id="confirm-input" v-model="text" :placeholder="input.placeholder" :aria-invalid="!!error" />
+          <Input
+            v-else
+            id="confirm-input"
+            v-model="text"
+            :type="input.type === 'password' ? 'password' : 'text'"
+            :autocomplete="input.type === 'password' ? 'current-password' : undefined"
+            :placeholder="input.placeholder"
+            :aria-invalid="!!error"
+            @keydown.enter.prevent="confirm"
+          />
         </template>
         <FieldError v-if="error">{{ error }}</FieldError>
       </Field>
@@ -67,9 +79,11 @@ const input = computed(() => current.value?.input);
 const text = ref('');
 const checked = ref(false);
 const error = ref<string | null>(null);
+const promptKey = ref(0);
 
 // Reset the field for each new prompt.
 watch(current, (prompt) => {
+  if (prompt) promptKey.value++;
   const initial = prompt?.input?.initialValue;
   text.value = typeof initial === 'string' ? initial : '';
   checked.value = initial === true;

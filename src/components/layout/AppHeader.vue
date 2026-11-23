@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { ref, onMounted, onUnmounted } from 'vue';
 import { useRouter } from 'vue-router';
-import { ChevronsUpDown, LogOut } from '@lucide/vue';
+import { ChevronsUpDown, LogOut, ShieldCheck } from '@lucide/vue';
 import dayjs from 'dayjs';
 import { useAuthStore } from '@/stores/auth';
 import { LoadingIcon } from '@/components/icons';
@@ -83,6 +83,16 @@ const handleLogout = async (event: Event) => {
               <span class="truncate text-xs text-muted-foreground">{{ authStore.user?.email }}</span>
             </div>
           </DropdownMenuLabel>
+          <DropdownMenuSeparator />
+          <DropdownMenuItem @select="router.push({ name: 'account-security' })">
+            <ShieldCheck />
+            Security
+            <span
+              v-if="authStore.security?.two_factor_recommended"
+              class="ml-auto size-2 rounded-full bg-amber-500"
+              title="Two-step verification is recommended for your account"
+            />
+          </DropdownMenuItem>
           <DropdownMenuSeparator />
           <DropdownMenuItem :disabled="isLoggingOut" @select="handleLogout">
             <LoadingIcon v-if="isLoggingOut" size="xs" />

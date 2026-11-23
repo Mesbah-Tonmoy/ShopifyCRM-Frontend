@@ -8,7 +8,7 @@ import { shallowRef } from 'vue';
  */
 
 export interface ConfirmInput {
-  type: 'text' | 'textarea' | 'select' | 'checkbox';
+  type: 'text' | 'password' | 'textarea' | 'select' | 'checkbox';
   /** Field label; for a checkbox, the text beside it. */
   label?: string;
   placeholder?: string;

@@ -7,9 +7,34 @@ const routes = [
     path: '/',
     name: 'login',
     component: () => import('@/views/auth/LoginPage.vue'),
-    meta: {
-      isPublic: true,
-    }
+    meta: { isPublic: true, guestOnly: true },
+  },
+  {
+    path: '/forgot-password',
+    name: 'forgot-password',
+    component: () => import('@/views/auth/ForgotPasswordPage.vue'),
+    meta: { isPublic: true, guestOnly: true },
+  },
+  {
+    // Emailed links. Public even when signed in: someone may open a reset
+    // link for another account, and the link itself is the credential.
+    path: '/reset-password',
+    name: 'reset-password',
+    component: () => import('@/views/auth/ResetPasswordPage.vue'),
+    meta: { isPublic: true },
+  },
+  {
+    path: '/set-password',
+    name: 'accept-invite',
+    component: () => import('@/views/auth/AcceptInvitePage.vue'),
+    meta: { isPublic: true },
+  },
+  {
+    // Signed in, but has never chosen their own password.
+    path: '/choose-password',
+    name: 'choose-password',
+    component: () => import('@/views/auth/ChoosePasswordPage.vue'),
+    meta: { requiresAuth: true, accountSetup: true },
   },
   {
     path: '/auth/callback',
@@ -110,6 +135,12 @@ const routes = [
         meta: { permission: 'features.view' }
       },
       {
+        path: 'account/security',
+        name: 'account-security',
+        component: () => import('@/views/account/AccountSecurityPage.vue'),
+        meta: { accountSetup: true },
+      },
+      {
         path: 'accounts/users',
         name: 'accounts-users',
         component: () => import('@/views/accounts/AccountsUsersPage.vue'),
@@ -136,35 +167,54 @@ const router = createRouter({
   routes,
 })
 
-router.beforeEach(async (to, from, next) => {
+router.beforeEach(async (to) => {
   // The public board never touches CRM auth: a merchant has no admin session,
   // and an admin browsing it should get no extra privileges.
   if (to.matched.some(record => record.meta.isBoard)) {
-    next()
-    return
+    return true
   }
 
   const authStore = useAuthStore()
 
-  // Check session persistence
+  // Asks the API who is signed in, once per page load.
   await authStore.checkAuth()
 
   const requiresAuth = to.matched.some(record => record.meta.requiresAuth)
+  const guestOnly = to.matched.some(record => record.meta.guestOnly)
 
   if (requiresAuth && !authStore.isAuthenticated) {
-    next({ name: 'login' })
-  } else if (to.name === 'login' && authStore.isAuthenticated) {
-    next({ name: 'dashboard' })
-  } else {
-    // Check for specific permission
-    const requiredPermission = to.meta.permission as string | undefined;
-    if (requiredPermission && !authStore.hasPermission(requiredPermission)) {
-      console.warn(`User lacks permission: ${requiredPermission}`);
-      next({ name: 'dashboard' }) // Redirect to dashboard or unauthorized page
-    } else {
-      next()
+    return { name: 'login', query: to.fullPath !== '/dashboard' ? { redirect: to.fullPath } : {} }
+  }
+
+  if (guestOnly && authStore.isAuthenticated) {
+    return { name: 'dashboard' }
+  }
+
+  // Account setup comes first: the API refuses everything else until it is done.
+  const security = authStore.security
+  if (requiresAuth && security) {
+    const onSetupPage = to.matched.some(record => record.meta.accountSetup)
+
+    if (security.must_set_password && to.name !== 'choose-password') {
+      return { name: 'choose-password' }
+    }
+
+    if (!security.must_set_password && to.name === 'choose-password') {
+      return { name: 'dashboard' }
+    }
+
+    if (security.two_factor_required && !security.two_factor_enabled && !onSetupPage) {
+      return { name: 'account-security', query: { setup: '2fa' } }
     }
   }
+
+  const requiredPermission = to.meta.permission as string | undefined
+  if (requiredPermission && !authStore.hasPermission(requiredPermission)) {
+    console.warn(`User lacks permission: ${requiredPermission}`)
+    return { name: 'dashboard' }
+  }
+
+  return true
 })
 
 export default router
