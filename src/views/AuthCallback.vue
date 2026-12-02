@@ -4,6 +4,7 @@ import { useRoute, useRouter } from 'vue-router';
 import { useAuthStore } from '@/stores/auth';
 import { LoadingIcon } from '@/components/icons';
 import { Card, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import { resumeSso, takeRememberedSsoIntent } from '@/router/redirect';
 
 /**
  * Where Google sign-in lands. The API has already started the session (an
@@ -14,17 +15,23 @@ const router = useRouter();
 const authStore = useAuthStore();
 
 onMounted(async () => {
+  // A portal sign-in that was waiting when the user chose Google.
+  const sso = takeRememberedSsoIntent();
+  const back = (error: string) => router.replace({ name: 'login', query: { error, ...(sso ? { sso } : {}) } });
+
   if (route.query.error) {
-    router.replace({ name: 'login', query: { error: String(route.query.error) } });
+    back(String(route.query.error));
     return;
   }
 
   await authStore.fetchUser();
 
-  if (authStore.isAuthenticated) {
+  if (authStore.isAuthenticated && sso) {
+    resumeSso(sso);
+  } else if (authStore.isAuthenticated) {
     router.replace({ name: 'dashboard' });
   } else {
-    router.replace({ name: 'login', query: { error: 'Sign-in could not be completed. Please try again.' } });
+    back('Sign-in could not be completed. Please try again.');
   }
 });
 </script>

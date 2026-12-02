@@ -21,10 +21,23 @@ const GROUP_TITLES: Record<string, string> = {
   ses_tenants: 'SES Tenants',
   feature_requests: 'Feature Requests',
   board_settings: 'Board Settings',
+  portals: 'Portal Registry',
 };
 
+const titleCase = (key: string) => key.charAt(0).toUpperCase() + key.slice(1).replace(/_/g, ' ');
+
 const titleFor = (key: string) =>
-  GROUP_TITLES[key] ?? key.charAt(0).toUpperCase() + key.slice(1).replace(/_/g, ' ');
+  key.startsWith('portal.') ? `${titleCase(key.slice('portal.'.length))} portal access` : (GROUP_TITLES[key] ?? titleCase(key));
+
+/**
+ * The group a slug belongs to: its prefix ("users.view" → users), except that
+ * each portal's access and role permissions ("portal.sales.role.manager")
+ * get a group per portal.
+ */
+const groupKeyFor = (slug: string) => {
+  const [first, second] = slug.split('.');
+  return first === 'portal' && second ? `portal.${second}` : first || 'other';
+};
 
 /**
  * Groups permissions by slug prefix ("users.view" → users), in first-seen order.
@@ -34,7 +47,7 @@ export function groupPermissions(permissions: Permission[], keys?: string[]): Pe
   const groups = new Map<string, PermissionGroup>();
 
   for (const permission of permissions) {
-    const key = permission.slug.split('.')[0] || 'other';
+    const key = groupKeyFor(permission.slug);
     if (!groups.has(key)) groups.set(key, { key, title: titleFor(key), permissions: [] });
     groups.get(key)!.permissions.push(permission);
   }

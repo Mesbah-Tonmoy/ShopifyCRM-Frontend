@@ -15,7 +15,8 @@ import AuthShell from '@/components/auth/AuthShell.vue';
 import PasswordInput from '@/components/auth/PasswordInput.vue';
 import VerificationCodeInput from '@/components/auth/VerificationCodeInput.vue';
 import { toast } from '@/utils/toast';
-import { safeRedirect } from '@/router/redirect';
+import { rememberSsoIntent, resumeSso, safeRedirect, ssoIntent } from '@/router/redirect';
+import { portalService } from '@/services/portalService';
 import type { Tone } from '@/lib/tones';
 import { useCountdown } from '@/composables/useCountdown';
 
@@ -27,19 +28,40 @@ const email = ref('');
 const password = ref('');
 const rememberMe = ref(false);
 
+// A portal sign-in waiting on this one (see /oauth/authorize). Only its ID is
+// in the URL; the portal's name comes from the API.
+const sso = ssoIntent(route.query.sso);
+const continueTo = ref<string | null>(null);
+
 /** One-off messages carried in the URL by the page that sent the user here. */
 const notice = computed((): { tone: Tone; text: string } | null => {
   if (route.query.reset) return { tone: 'success', text: 'Your password has been reset. Sign in with your new password.' };
   if (route.query.expired) return { tone: 'info', text: 'Your session has ended. Please sign in again.' };
+  if (route.query.signed_out) return { tone: 'success', text: "You've been signed out of Shopify CRM." };
   return null;
 });
 
-onMounted(() => {
+onMounted(async () => {
   authStore.cancelTwoFactor();
   authStore.error = route.query.error ? String(route.query.error) : null;
+
+  if (sso) {
+    try {
+      continueTo.value = (await portalService.getSsoIntent(sso)).data?.portal.name ?? null;
+    } catch {
+      // No banner; signing in still resumes (or lands on the dashboard).
+    }
+  }
 });
 
-const goToApp = () => router.replace(safeRedirect(route.query.redirect));
+const goToApp = () => {
+  if (sso) {
+    resumeSso(sso);
+    return;
+  }
+
+  router.replace(safeRedirect(route.query.redirect));
+};
 
 const handleLogin = async () => {
   const result = await authStore.login({
@@ -139,6 +161,7 @@ const isGoogleLoading = ref(false);
 
 const loginWithGoogle = () => {
   isGoogleLoading.value = true;
+  rememberSsoIntent(sso);
   window.location.href = `${BACKEND_URL}/auth/google`;
 };
 
@@ -234,6 +257,9 @@ watch(
   <AuthShell v-else title="Sign in" description="Welcome back! Please enter your details.">
     <form @submit.prevent="handleLogin">
       <FieldGroup>
+        <AppAlert v-if="continueTo" tone="info">
+          Sign in to continue to <span class="font-medium text-foreground">{{ continueTo }}</span>.
+        </AppAlert>
         <AppAlert v-if="notice" :tone="notice.tone">{{ notice.text }}</AppAlert>
 
         <Field>

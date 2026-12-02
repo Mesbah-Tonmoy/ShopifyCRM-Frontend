@@ -2,6 +2,7 @@
 import { computed, onMounted, ref, watch, type Component } from 'vue';
 import { useRoute, type RouteLocationRaw } from 'vue-router';
 import {
+  AppWindow,
   Blocks,
   Building2,
   ChevronRight,
@@ -11,6 +12,7 @@ import {
   LayoutDashboard,
   Mail,
   MessageSquareText,
+  Network,
   Server,
   Sparkles,
   Users,
@@ -34,6 +36,7 @@ import {
 } from '@/components/ui/sidebar';
 import { useAppsStore } from '@/stores/apps';
 import { useAuthStore } from '@/stores/auth';
+import { useMyPortalsStore } from '@/stores/portals';
 
 interface NavLink {
   title: string;
@@ -42,9 +45,20 @@ interface NavLink {
   permission?: string;
 }
 
+/** Another of the organisation's portals: a plain link, it leaves the SPA. */
+interface ExternalLink {
+  external: true;
+  title: string;
+  href: string;
+  icon: Component;
+  permission?: undefined;
+  children?: undefined;
+}
+
 type NavItem =
-  | (NavLink & { icon: Component; children?: undefined })
-  | { title: string; icon: Component; permission?: string; children: NavLink[] };
+  | (NavLink & { icon: Component; children?: undefined; external?: false })
+  | ExternalLink
+  | { title: string; icon: Component; permission?: string; children: NavLink[]; external?: false };
 
 /** A labelled block of the sidebar, as in the shadcn sidebar examples. */
 interface NavSection {
@@ -55,6 +69,7 @@ interface NavSection {
 const route = useRoute();
 const authStore = useAuthStore();
 const appsStore = useAppsStore();
+const portalsStore = useMyPortalsStore();
 const { state, setOpen } = useSidebar();
 
 const can = (permission?: string) => !permission || authStore.hasPermission(permission);
@@ -122,6 +137,7 @@ const navigation = computed<NavSection[]>(() => {
       label: 'Settings',
       items: [
         { ...link('Integrations', 'integrations', 'integrations.view'), icon: Zap },
+        { ...link('Portal Registry', 'portal-registry', 'portals.view'), icon: Network },
         {
           title: 'Accounts',
           icon: Users,
@@ -132,6 +148,11 @@ const navigation = computed<NavSection[]>(() => {
           ],
         },
       ],
+    },
+    {
+      // The organisation's other portals this user can open (signed in via SSO).
+      label: 'Portals',
+      items: portalsStore.portals.map((portal) => ({ external: true as const, title: portal.name, href: portal.url, icon: AppWindow })),
     },
   ];
 
@@ -179,6 +200,7 @@ const toggleGroup = (title: string) => {
 
 onMounted(() => {
   appsStore.fetchApps(1, 100);
+  portalsStore.fetchPortals();
 });
 </script>
 
@@ -237,6 +259,15 @@ onMounted(() => {
                 </CollapsibleContent>
               </SidebarMenuItem>
             </Collapsible>
+
+            <SidebarMenuItem v-else-if="item.external">
+              <SidebarMenuButton as-child :tooltip="item.title">
+                <a :href="item.href">
+                  <component :is="item.icon" />
+                  <span>{{ item.title }}</span>
+                </a>
+              </SidebarMenuButton>
+            </SidebarMenuItem>
 
             <SidebarMenuItem v-else>
               <SidebarMenuButton as-child :class="ACTIVE" :tooltip="item.title" :is-active="item.isActive">

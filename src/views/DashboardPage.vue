@@ -6,6 +6,7 @@ import { Blocks, CircleCheck, Clock, Layers, Plus, Users } from '@lucide/vue';
 import SkeletonLoader from '@/components/common/SkeletonLoader.vue';
 import PageHeader from '@/components/common/PageHeader.vue';
 import AppAlert from '@/components/common/AppAlert.vue';
+import MyPortalsCard from '@/components/portals/MyPortalsCard.vue';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardAction, CardContent, CardFooter, CardHeader, CardTitle } from '@/components/ui/card';
@@ -109,6 +110,9 @@ const wholeNumber = (tick: number | Date) => (Number.isInteger(Number(tick)) ? S
     <AppAlert v-if="dashboardStore.error" tone="danger" class="mb-6">
       {{ dashboardStore.error }}
     </AppAlert>
+
+    <!-- The organisation's other portals; renders nothing without portal access -->
+    <MyPortalsCard class="mb-6" />
 
     <!-- Stats Grid -->
     <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">

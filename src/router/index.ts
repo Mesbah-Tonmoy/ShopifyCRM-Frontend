@@ -1,6 +1,7 @@
 import { createRouter, createWebHistory } from 'vue-router'
 import MainLayout from '@/layouts/MainLayout.vue'
 import { useAuthStore } from '@/stores/auth'
+import { resumeSso, ssoIntent } from '@/router/redirect'
 
 const routes = [
   {
@@ -35,6 +36,14 @@ const routes = [
     name: 'choose-password',
     component: () => import('@/views/auth/ChoosePasswordPage.vue'),
     meta: { requiresAuth: true, accountSetup: true },
+  },
+  {
+    // Where /oauth/authorize sends a signed-in user who may not use a portal.
+    // Signed in, but outside the app shell: they came from another portal.
+    path: '/portals/no-access',
+    name: 'portal-no-access',
+    component: () => import('@/views/portals/PortalNoAccessPage.vue'),
+    meta: { requiresAuth: true },
   },
   {
     path: '/auth/callback',
@@ -141,6 +150,12 @@ const routes = [
         meta: { accountSetup: true },
       },
       {
+        path: 'settings/portals',
+        name: 'portal-registry',
+        component: () => import('@/views/portals/PortalRegistryPage.vue'),
+        meta: { permission: 'portals.view' }
+      },
+      {
         path: 'accounts/users',
         name: 'accounts-users',
         component: () => import('@/views/accounts/AccountsUsersPage.vue'),
@@ -187,6 +202,14 @@ router.beforeEach(async (to) => {
   }
 
   if (guestOnly && authStore.isAuthenticated) {
+    // Already signed in (another tab, say) while a portal sign-in waits:
+    // finish it rather than stopping at the dashboard.
+    const sso = ssoIntent(to.query.sso)
+    if (sso && !authStore.security?.must_set_password) {
+      resumeSso(sso)
+      return false
+    }
+
     return { name: 'dashboard' }
   }
 

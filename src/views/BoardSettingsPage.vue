@@ -2,6 +2,8 @@
 import { computed, onMounted, ref, watch } from 'vue';
 import { LayoutList } from '@lucide/vue';
 import AppAlert from '@/components/common/AppAlert.vue';
+import CopyableCode from '@/components/common/CopyableCode.vue';
+import { copyText } from '@/utils/clipboard';
 import PageHeader from '@/components/common/PageHeader.vue';
 import SelectInput from '@/components/common/SelectInput.vue';
 import SkeletonLoader from '@/components/common/SkeletonLoader.vue';
@@ -218,15 +220,6 @@ const setText = (key: TextSetting, value: string | number) => {
 
 const setToggle = (key: keyof BoardSettings, value: boolean) => {
   if (settings.value) (settings.value[key] as boolean) = value;
-};
-
-const copy = async (value: string, what: string) => {
-  try {
-    await navigator.clipboard.writeText(value);
-    toast.success(`${what} copied`);
-  } catch {
-    toast.error('Copy failed — select the text manually');
-  }
 };
 
 /**
@@ -459,18 +452,12 @@ $token = $payload . '.' . hash_hmac('sha256', $payload, env('CRM_BOARD_SECRET'))
           <CardContent class="space-y-4">
             <Field class="gap-1.5">
               <FieldTitle>Board URL</FieldTitle>
-              <div class="flex items-center gap-2">
-                <code class="flex-1 truncate rounded-lg bg-muted px-2 py-1.5 font-mono text-xs text-foreground">{{ config.board_url }}</code>
-                <Button variant="link" size="xs" class="h-auto p-0" @click="copy(config.board_url ?? '', 'URL')">Copy</Button>
-              </div>
+              <CopyableCode :value="config.board_url ?? ''" what="URL" />
             </Field>
 
             <Field class="gap-1.5">
               <FieldTitle>Public key</FieldTitle>
-              <div class="flex items-center gap-2">
-                <code class="flex-1 truncate rounded-lg bg-muted px-2 py-1.5 font-mono text-xs text-foreground">{{ config.board_public_key }}</code>
-                <Button variant="link" size="xs" class="h-auto p-0" @click="copy(config.board_public_key ?? '', 'Key')">Copy</Button>
-              </div>
+              <CopyableCode :value="config.board_public_key ?? ''" what="Key" />
             </Field>
 
             <Field class="gap-1.5">
@@ -478,7 +465,7 @@ $token = $payload . '.' . hash_hmac('sha256', $payload, env('CRM_BOARD_SECRET'))
               <AppAlert v-if="revealedSecret" tone="warning" title="Copy it now — it is not shown again.">
                 <code class="mt-1 block break-all rounded-lg bg-muted px-2 py-1.5 font-mono text-xs text-foreground">{{ revealedSecret }}</code>
                 <template #action>
-                  <Button variant="link" size="xs" class="h-auto p-0" @click="copy(revealedSecret, 'Secret')">Copy</Button>
+                  <Button variant="link" size="xs" class="h-auto p-0" @click="copyText(revealedSecret, 'Secret')">Copy</Button>
                 </template>
               </AppAlert>
               <FieldDescription v-else class="text-xs">Hidden. Rotate to reveal a new one.</FieldDescription>
@@ -495,7 +482,7 @@ $token = $payload . '.' . hash_hmac('sha256', $payload, env('CRM_BOARD_SECRET'))
           <CardHeader>
             <CardTitle class="font-heading font-semibold">Embed</CardTitle>
             <CardAction>
-              <Button variant="link" size="xs" class="h-auto p-0" @click="copy(embedSnippet, 'Snippet')">Copy</Button>
+              <Button variant="link" size="xs" class="h-auto p-0" @click="copyText(embedSnippet, 'Snippet')">Copy</Button>
             </CardAction>
           </CardHeader>
           <CardContent>
