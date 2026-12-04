@@ -78,6 +78,30 @@ const routes = [
         component: () => import('@/views/DashboardPage.vue'),
       },
       {
+        path: 'updates',
+        name: 'crm-updates',
+        component: () => import('@/views/updates/CrmUpdatesPage.vue'),
+      },
+      {
+        path: 'updates/:id(\\d+)',
+        name: 'crm-update',
+        component: () => import('@/views/updates/CrmUpdateDetailPage.vue'),
+      },
+      {
+        path: 'settings/announcements',
+        name: 'announcements',
+        component: () => import('@/views/updates/AnnouncementsPage.vue'),
+        meta: { superAdmin: true }
+      },
+      {
+        // One record for new and edit: the editor swaps "new" for the id after
+        // the first save without remounting (and keeps its leave guard).
+        path: 'settings/announcements/:id(new|\\d+)',
+        name: 'announcement-edit',
+        component: () => import('@/views/updates/AnnouncementEditorPage.vue'),
+        meta: { superAdmin: true }
+      },
+      {
         path: 'apps',
         name: 'apps',
         component: () => import('@/views/AppsPage.vue'),
@@ -229,6 +253,11 @@ router.beforeEach(async (to) => {
     if (security.two_factor_required && !security.two_factor_enabled && !onSetupPage) {
       return { name: 'account-security', query: { setup: '2fa' } }
     }
+  }
+
+  // Writing CRM Updates belongs to the super-admin role alone.
+  if (to.matched.some(record => record.meta.superAdmin) && !authStore.isSuperAdmin) {
+    return { name: 'dashboard' }
   }
 
   const requiredPermission = to.meta.permission as string | undefined

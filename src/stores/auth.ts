@@ -24,6 +24,8 @@ export const useAuthStore = defineStore('auth', () => {
 
   const isAuthenticated = computed(() => !!user.value);
   const security = computed(() => user.value?.security ?? null);
+  /** Writing CRM Updates is for super admins alone (a role, not a permission). */
+  const isSuperAdmin = computed(() => user.value?.is_super_admin === true);
 
   const setUser = (value: User | null) => {
     user.value = value;
@@ -115,6 +117,7 @@ export const useAuthStore = defineStore('auth', () => {
     initialized,
     isAuthenticated,
     security,
+    isSuperAdmin,
     login,
     cancelTwoFactor,
     logout,

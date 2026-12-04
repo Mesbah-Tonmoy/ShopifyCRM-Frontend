@@ -11,8 +11,10 @@ import {
   Layers,
   LayoutDashboard,
   Mail,
+  Megaphone,
   MessageSquareText,
   Network,
+  Rocket,
   Server,
   Sparkles,
   Users,
@@ -26,6 +28,7 @@ import {
   SidebarGroupLabel,
   SidebarHeader,
   SidebarMenu,
+  SidebarMenuBadge,
   SidebarMenuButton,
   SidebarMenuItem,
   SidebarMenuSub,
@@ -37,12 +40,17 @@ import {
 import { useAppsStore } from '@/stores/apps';
 import { useAuthStore } from '@/stores/auth';
 import { useMyPortalsStore } from '@/stores/portals';
+import { useNotificationsStore } from '@/stores/notifications';
 
 interface NavLink {
   title: string;
   to: RouteLocationRaw;
   isActive: boolean;
   permission?: string;
+  /** Only for the super-admin role (a role check, not a permission). */
+  superAdmin?: boolean;
+  /** A count shown at the end of the item, e.g. unread updates. */
+  badge?: number;
 }
 
 /** Another of the organisation's portals: a plain link, it leaves the SPA. */
@@ -52,13 +60,14 @@ interface ExternalLink {
   href: string;
   icon: Component;
   permission?: undefined;
+  superAdmin?: undefined;
   children?: undefined;
 }
 
 type NavItem =
   | (NavLink & { icon: Component; children?: undefined; external?: false })
   | ExternalLink
-  | { title: string; icon: Component; permission?: string; children: NavLink[]; external?: false };
+  | { title: string; icon: Component; permission?: string; superAdmin?: undefined; children: NavLink[]; external?: false };
 
 /** A labelled block of the sidebar, as in the shadcn sidebar examples. */
 interface NavSection {
@@ -70,9 +79,11 @@ const route = useRoute();
 const authStore = useAuthStore();
 const appsStore = useAppsStore();
 const portalsStore = useMyPortalsStore();
+const notificationsStore = useNotificationsStore();
 const { state, setOpen } = useSidebar();
 
-const can = (permission?: string) => !permission || authStore.hasPermission(permission);
+const can = (permission?: string, superAdmin?: boolean) =>
+  (!superAdmin || authStore.isSuperAdmin) && (!permission || authStore.hasPermission(permission));
 
 const link = (title: string, name: string, permission?: string): NavLink => ({
   title,
@@ -85,7 +96,15 @@ const navigation = computed<NavSection[]>(() => {
   const sections: NavSection[] = [
     {
       label: 'Overview',
-      items: [{ ...link('Dashboard', 'dashboard'), icon: LayoutDashboard }],
+      items: [
+        { ...link('Dashboard', 'dashboard'), icon: LayoutDashboard },
+        {
+          ...link('CRM Updates', 'crm-updates'),
+          isActive: route.name === 'crm-updates' || route.name === 'crm-update',
+          icon: Rocket,
+          badge: notificationsStore.unreadCount,
+        },
+      ],
     },
     {
       label: 'Apps',
@@ -139,6 +158,12 @@ const navigation = computed<NavSection[]>(() => {
         { ...link('Integrations', 'integrations', 'integrations.view'), icon: Zap },
         { ...link('Portal Registry', 'portal-registry', 'portals.view'), icon: Network },
         {
+          ...link('Announcements', 'announcements'),
+          isActive: ['announcements', 'announcement-edit'].includes(String(route.name)),
+          superAdmin: true,
+          icon: Megaphone,
+        },
+        {
           title: 'Accounts',
           icon: Users,
           children: [
@@ -161,8 +186,8 @@ const navigation = computed<NavSection[]>(() => {
     .map((section) => ({
       ...section,
       items: section.items
-        .filter((item) => can(item.permission))
-        .map((item) => (item.children ? { ...item, children: item.children.filter((child) => can(child.permission)) } : item))
+        .filter((item) => can(item.permission, item.superAdmin))
+        .map((item) => (item.children ? { ...item, children: item.children.filter((child) => can(child.permission, child.superAdmin)) } : item))
         .filter((item) => !item.children || item.children.length > 0),
     }))
     .filter((section) => section.items.length > 0);
@@ -276,6 +301,13 @@ onMounted(() => {
                   <span>{{ item.title }}</span>
                 </RouterLink>
               </SidebarMenuButton>
+              <SidebarMenuBadge
+                v-if="item.badge"
+                class="rounded-full bg-primary px-1.5 text-primary-foreground peer-hover/menu-button:text-primary-foreground peer-data-active/menu-button:text-primary-foreground"
+                :aria-label="`${item.badge} unread`"
+              >
+                {{ item.badge > 99 ? '99+' : item.badge }}
+              </SidebarMenuBadge>
             </SidebarMenuItem>
           </template>
         </SidebarMenu>

@@ -129,8 +129,9 @@ const deleteRole = async (id: number) => {
       } else {
         toast.dismiss(loadingId);
       }
-    } catch {
-      toast.error('Error', { id: loadingId, description: 'Failed to delete role' });
+    } catch (error) {
+      // Built-in roles are refused with a reason worth showing.
+      toast.error('Error', { id: loadingId, description: errorMessage(error, 'Failed to delete role') });
     }
   }
 };

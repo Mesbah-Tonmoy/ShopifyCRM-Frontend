@@ -50,6 +50,8 @@ export interface User {
   updated_at: string;
   /** Only on the signed-in user. */
   security?: SecuritySummary;
+  /** Only on the signed-in user: holds the super-admin role (Announcements). */
+  is_super_admin?: boolean;
 }
 
 export interface App {

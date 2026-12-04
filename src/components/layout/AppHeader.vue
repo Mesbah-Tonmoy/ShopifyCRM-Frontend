@@ -7,6 +7,7 @@ import { useAuthStore } from '@/stores/auth';
 import { LoadingIcon } from '@/components/icons';
 import UserAvatar from '@/components/common/UserAvatar.vue';
 import ColorModeToggle from '@/components/common/ColorModeToggle.vue';
+import NotificationBell from '@/components/updates/NotificationBell.vue';
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -58,6 +59,8 @@ const handleLogout = async (event: Event) => {
 
     <div class="ml-auto flex items-center gap-4">
       <span class="hidden text-sm text-muted-foreground md:block">{{ currentDateTime }}</span>
+
+      <NotificationBell />
 
       <ColorModeToggle />
 

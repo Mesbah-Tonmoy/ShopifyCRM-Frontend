@@ -265,3 +265,63 @@ button:disabled {
 @utility cn-font-heading {
     font-family: var(--font-heading);
 }
+
+/* -- Rich text: CRM Update bodies, in the editor and on the page -- */
+@layer components {
+    .rich-text {
+        @apply text-[15px] leading-7 text-foreground;
+
+        & > * + * {
+            @apply mt-4;
+        }
+        & h2 {
+            @apply font-heading text-xl font-semibold leading-snug tracking-tight;
+        }
+        & h3 {
+            @apply font-heading text-base font-semibold leading-snug;
+        }
+        /* More room above a heading, unless it opens the text. */
+        & > * + h2 {
+            @apply mt-7;
+        }
+        & > * + h3 {
+            @apply mt-6;
+        }
+        & ul {
+            @apply list-disc pl-6;
+        }
+        & ol {
+            @apply list-decimal pl-6;
+        }
+        & li + li {
+            @apply mt-1;
+        }
+        & li > p {
+            @apply m-0;
+        }
+        & a {
+            @apply font-medium text-primary underline underline-offset-4;
+        }
+        & blockquote {
+            @apply border-l-2 border-border pl-4 text-muted-foreground italic;
+        }
+        & hr {
+            @apply my-6 border-border;
+        }
+        & img {
+            @apply h-auto max-w-full rounded-lg border;
+        }
+        & strong {
+            @apply font-semibold;
+        }
+    }
+
+    /* The editor's empty-paragraph hint (TipTap Placeholder). */
+    .rich-text-editor .rich-text p.is-editor-empty:first-child::before {
+        @apply pointer-events-none float-left h-0 text-muted-foreground;
+        content: attr(data-placeholder);
+    }
+    .rich-text-editor .rich-text img.ProseMirror-selectednode {
+        @apply ring-3 ring-ring/50;
+    }
+}

@@ -2,6 +2,22 @@
 import AppSidebar from '@/components/layout/AppSidebar.vue';
 import AppHeader from '@/components/layout/AppHeader.vue';
 import { SidebarInset, SidebarProvider } from '@/components/ui/sidebar';
+import { watch, onUnmounted } from 'vue';
+import { useAuthStore } from '@/stores/auth';
+import { useNotificationsStore } from '@/stores/notifications';
+
+const authStore = useAuthStore();
+const notifications = useNotificationsStore();
+
+// The bell follows whoever is signed in; signing out (or the session ending)
+// stops it, so the next user never sees the last one's notifications.
+watch(
+  () => authStore.user?.id,
+  (id) => (id ? notifications.start(id) : notifications.stop()),
+  { immediate: true },
+);
+
+onUnmounted(() => notifications.stop());
 </script>
 
 <template>
