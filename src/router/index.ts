@@ -46,6 +46,14 @@ const routes = [
     meta: { requiresAuth: true },
   },
   {
+    // The API could not say who is signed in (server error, offline). Not a
+    // sign-out: the session is untouched, and "Try again" usually just works.
+    path: '/unavailable',
+    name: 'unavailable',
+    component: () => import('@/views/UnavailablePage.vue'),
+    meta: { isPublic: true },
+  },
+  {
     path: '/auth/callback',
     name: 'auth-callback',
     component: () => import('@/views/AuthCallback.vue'),
@@ -220,6 +228,11 @@ router.beforeEach(async (to) => {
 
   const requiresAuth = to.matched.some(record => record.meta.requiresAuth)
   const guestOnly = to.matched.some(record => record.meta.guestOnly)
+
+  // A server error is not a sign-out: say so, instead of showing sign-in.
+  if (requiresAuth && authStore.unavailable && !authStore.isAuthenticated) {
+    return { name: 'unavailable', query: { redirect: to.fullPath } }
+  }
 
   if (requiresAuth && !authStore.isAuthenticated) {
     return { name: 'login', query: to.fullPath !== '/dashboard' ? { redirect: to.fullPath } : {} }

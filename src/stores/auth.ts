@@ -21,6 +21,8 @@ export const useAuthStore = defineStore('auth', () => {
   const pendingTwoFactor = ref<PendingTwoFactor | null>(null);
   /** Whether /api/user has been asked once since the page loaded. */
   const initialized = ref(false);
+  /** The API could not say who is signed in (server error, offline). */
+  const unavailable = ref(false);
 
   const isAuthenticated = computed(() => !!user.value);
   const security = computed(() => user.value?.security ?? null);
@@ -79,20 +81,44 @@ export const useAuthStore = defineStore('auth', () => {
   };
 
   /** Ask the API who is signed in. A 401 just means nobody. */
-  const fetchUser = async () => {
+  /**
+   * Ask the API who is signed in. Only a 401 means "nobody": a server error
+   * or a dropped connection says nothing about the session, so the user is
+   * left as they were rather than shown the sign-in page.
+   */
+  const fetchUser = async (): Promise<'ok' | 'guest' | 'error'> => {
     try {
       const response = await apiService.get<User>('/user');
       setUser(response.data);
-    } catch {
-      setUser(null);
+      unavailable.value = false;
+      return 'ok';
+    } catch (err) {
+      if ((err as ApiError).status === 401) {
+        setUser(null);
+        unavailable.value = false;
+        return 'guest';
+      }
+
+      return 'error';
     }
   };
 
   /** Called by the router before each navigation; hits the API only once. */
+  /**
+   * Called by the router before each navigation; hits the API once per page
+   * load. A failure that is not a 401 is retried a couple of times; if the
+   * API still cannot answer, `unavailable` is set and the next navigation
+   * tries again.
+   */
   const checkAuth = async () => {
-    if (!initialized.value) {
-      await fetchUser();
+    if (initialized.value) return;
+
+    for (const delay of [0, 600, 1800]) {
+      if (delay) await new Promise((resolve) => setTimeout(resolve, delay));
+      if ((await fetchUser()) !== 'error') return;
     }
+
+    unavailable.value = true;
   };
 
   /** The session ended under us (expired, or signed out from another device). */
@@ -115,6 +141,7 @@ export const useAuthStore = defineStore('auth', () => {
     error,
     pendingTwoFactor,
     initialized,
+    unavailable,
     isAuthenticated,
     security,
     isSuperAdmin,

@@ -162,7 +162,8 @@ const isGoogleLoading = ref(false);
 const loginWithGoogle = () => {
   isGoogleLoading.value = true;
   rememberSsoIntent(sso);
-  window.location.href = `${BACKEND_URL}/auth/google`;
+  // The API keeps the box's state through the round trip to Google.
+  window.location.href = `${BACKEND_URL}/auth/google${rememberMe.value ? '?remember=1' : ''}`;
 };
 
 // Email codes are sent the moment the code step opens, so the resend
