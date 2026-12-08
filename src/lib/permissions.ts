@@ -22,6 +22,7 @@ const GROUP_TITLES: Record<string, string> = {
   feature_requests: 'Feature Requests',
   board_settings: 'Board Settings',
   portals: 'Portal Registry',
+  campaigns: 'Campaigns',
 };
 
 const titleCase = (key: string) => key.charAt(0).toUpperCase() + key.slice(1).replace(/_/g, ' ');

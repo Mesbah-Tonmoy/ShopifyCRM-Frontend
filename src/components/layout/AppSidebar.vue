@@ -15,6 +15,7 @@ import {
   MessageSquareText,
   Network,
   Rocket,
+  Send,
   Server,
   Sparkles,
   Users,
@@ -147,6 +148,11 @@ const navigation = computed<NavSection[]>(() => {
     {
       label: 'Email',
       items: [
+        {
+          ...link('Campaigns', 'campaigns', 'campaigns.view'),
+          isActive: ['campaigns', 'campaign-edit', 'campaign-detail'].includes(String(route.name)),
+          icon: Send,
+        },
         { ...link('Email Templates', 'email-templates', 'email_templates.view'), icon: Mail },
         { ...link('SMTP Setup', 'smtp-setup', 'smtp.view'), icon: Server },
         { ...link('SES Tenants', 'ses-tenants', 'ses_tenants.view'), icon: Building2 },

@@ -246,7 +246,7 @@
 
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
-import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router';
+import { useRoute, useRouter } from 'vue-router';
 import { ArrowLeft, Bell, ImageUp, Send, X } from '@lucide/vue';
 import { cn } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
@@ -272,6 +272,7 @@ import {
 } from '@/services/announcementService';
 import type { ApiError } from '@/config/api';
 import type { Role } from '@/types';
+import { useLeaveGuard } from '@/composables/useLeaveGuard';
 import { useNotificationsStore } from '@/stores/notifications';
 import { confirmDialog } from '@/utils/confirm';
 import { formatDate } from '@/utils/date';
@@ -386,23 +387,9 @@ const snapshot = () => JSON.stringify({ ...form, body_json: null });
 const saved = ref(snapshot());
 const dirty = computed(() => snapshot() !== saved.value || pendingCover.value !== null);
 
-// Reload or closing the tab: the browser's own prompt.
-const warnOnUnload = (event: BeforeUnloadEvent) => {
-  if (dirty.value) event.preventDefault();
-};
-onMounted(() => window.addEventListener('beforeunload', warnOnUnload));
-onBeforeUnmount(() => window.removeEventListener('beforeunload', warnOnUnload));
-
-onBeforeRouteLeave(async () => {
-  if (!dirty.value || busyAction.value) return true;
-  const { confirmed } = await confirmDialog({
-    title: 'Leave without saving?',
-    description: 'Your changes to this announcement will be lost.',
-    confirmText: 'Leave',
-    cancelText: 'Stay',
-    destructive: true,
-  });
-  return confirmed;
+useLeaveGuard(dirty, {
+  description: 'Your changes to this announcement will be lost.',
+  skip: () => busyAction.value !== null,
 });
 
 /* -- Cover image (uploaded once the announcement exists) -- */

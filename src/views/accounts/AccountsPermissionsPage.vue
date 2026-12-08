@@ -78,10 +78,14 @@ const onRolePicked = (value: unknown) => {
   if (role) selectRole(role);
 };
 
-// Group keys shown in each section, in display order.
+// Group keys shown in each section, in display order. Every CRM permission
+// group in ACLSeeder must be in one of these, or it cannot be granted here.
+// (A portal's own permissions are managed on the Portals page instead.)
 const permissionSections = [
-  { title: 'Accounts', keys: ['roles', 'permissions', 'users'] },
+  { title: 'Accounts', keys: ['roles', 'permissions', 'users', 'portals'] },
   { title: 'Data', keys: ['installations', 'email_templates', 'apps', 'pricing_plans', 'integrations', 'features', 'smtp', 'ses_tenants'] },
+  { title: 'Product', keys: ['feature_requests', 'board_settings'] },
+  { title: 'Email marketing', keys: ['campaigns'] },
 ];
 
 const savePermissions = async () => {

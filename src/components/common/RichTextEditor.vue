@@ -90,7 +90,7 @@ import { errorMessage } from '@/utils/errors';
  * images. Emits the HTML (what is stored and shown) and the editor's own JSON
  * document (to re-open it without loss).
  *
- * Shared: CRM Updates use it now; email campaigns are planned to.
+ * Shared by CRM Updates and email campaigns.
  */
 const props = withDefaults(
   defineProps<{
@@ -150,6 +150,13 @@ watch(
   },
 );
 
+/** Insert plain text at the cursor (e.g. a {{variable}} from a picker). */
+const insertText = (text: string) => {
+  editor.value?.chain().focus().insertContent(text).run();
+};
+
+defineExpose({ insertText });
+
 /* -- Links -- */
 const linkDialogOpen = ref(false);
 const linkUrl = ref('');
@@ -165,7 +172,8 @@ const openLinkDialog = () => {
 const applyLink = () => {
   let href = linkUrl.value.trim();
   if (!href) return;
-  if (!/^(\/|https?:\/\/|mailto:)/i.test(href)) href = `https://${href}`;
+  // A {{variable}} (e.g. {{unsubscribe_url}} in a campaign) is filled in per recipient.
+  if (!/^(\/|https?:\/\/|mailto:|\{\{)/i.test(href)) href = `https://${href}`;
   editor.value?.chain().focus().extendMarkRange('link').setLink({ href }).run();
   linkDialogOpen.value = false;
 };

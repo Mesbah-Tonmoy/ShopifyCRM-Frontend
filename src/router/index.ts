@@ -158,6 +158,26 @@ const routes = [
         meta: { permission: 'email_templates.view' }
       },
       {
+        path: 'campaigns',
+        name: 'campaigns',
+        component: () => import('@/views/campaigns/CampaignsPage.vue'),
+        meta: { permission: 'campaigns.view' }
+      },
+      {
+        // One record for new and edit: the editor swaps "new" for the id after
+        // the first save without remounting (and keeps its leave guard).
+        path: 'campaigns/:id(new|\\d+)/edit',
+        name: 'campaign-edit',
+        component: () => import('@/views/campaigns/CampaignEditorPage.vue'),
+        meta: { permission: 'campaigns.manage' }
+      },
+      {
+        path: 'campaigns/:id(\\d+)',
+        name: 'campaign-detail',
+        component: () => import('@/views/campaigns/CampaignDetailPage.vue'),
+        meta: { permission: 'campaigns.view' }
+      },
+      {
         path: 'feature-requests',
         name: 'feature-requests',
         component: () => import('@/views/FeatureRequestsPage.vue'),
