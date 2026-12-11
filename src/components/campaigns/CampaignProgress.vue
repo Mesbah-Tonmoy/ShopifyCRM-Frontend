@@ -1,5 +1,8 @@
 <template>
   <span v-if="campaign.status === 'draft'" class="text-muted-foreground">—</span>
+  <span v-else-if="campaign.status === 'scheduled'" class="text-xs whitespace-nowrap text-muted-foreground">
+    {{ campaign.scheduled_at ? `Goes out ${formatDateTime(campaign.scheduled_at)}` : 'Scheduled' }}
+  </span>
   <span v-else-if="campaign.status === 'preparing'" class="text-xs text-muted-foreground">Building the list…</span>
   <span v-else class="flex items-center gap-2.5">
     <span
@@ -22,6 +25,7 @@
 import { computed } from 'vue';
 import { cn } from '@/lib/utils';
 import type { Campaign } from '@/services/campaignService';
+import { formatDateTime } from '@/utils/date';
 import { formatCount, progressPercent } from './campaignMeta';
 
 /** How far a send has got. In the list: a short bar plus "x of y sent"; `wide`: a full-width bar alone. */

@@ -2,8 +2,9 @@ import { apiService, type ApiResponse } from '@/config/api';
 import type { PaginatedResponse } from '@/types';
 import { toQuery } from '@/utils/query';
 
-export type CampaignStatus = 'draft' | 'preparing' | 'sending' | 'paused' | 'completed' | 'cancelled' | 'failed';
-export type RecipientStatus = 'pending' | 'sending' | 'sent' | 'failed' | 'skipped';
+export type CampaignStatus = 'draft' | 'scheduled' | 'preparing' | 'sending' | 'paused' | 'completed' | 'cancelled' | 'failed';
+export type RecipientStatus = 'pending' | 'sending' | 'sent' | 'failed' | 'skipped' | 'bounced';
+export type SuppressionReason = 'unsubscribed' | 'bounced' | 'complained' | 'manual';
 
 /** One app in the audience: its stores, narrowed by plan, plan status and trial. */
 export interface AudienceApp {
@@ -40,9 +41,14 @@ export interface Campaign {
   sent_count: number;
   failed_count: number;
   skipped_count: number;
+  /** Accepted by the provider, then refused by the merchant's mail server. */
+  bounced_count: number;
+  /** Delivered, then marked as spam. */
+  complained_count: number;
   error: string | null;
   created_by: UserRef | null;
   sent_by: UserRef | null;
+  scheduled_at: string | null;
   started_at: string | null;
   finished_at: string | null;
   created_at: string;
@@ -55,7 +61,26 @@ export interface Campaign {
   body_json?: Record<string, unknown> | null;
   audience?: CampaignAudience;
   mail_provider?: string | null;
+  /** Failed emails Retry would send again (not addresses refused outright). */
+  retryable_count?: number;
 }
+
+/** The counters and status pushed live over the campaign's channel. */
+export type CampaignProgress = Pick<
+  Campaign,
+  | 'id'
+  | 'status'
+  | 'total_recipients'
+  | 'sent_count'
+  | 'failed_count'
+  | 'skipped_count'
+  | 'bounced_count'
+  | 'complained_count'
+  | 'error'
+  | 'scheduled_at'
+  | 'started_at'
+  | 'finished_at'
+>;
 
 export interface CampaignInput {
   name: string;
@@ -108,8 +133,12 @@ export interface CampaignRecipient {
   email: string;
   status: RecipientStatus;
   error: string | null;
+  /** The address was refused outright; Retry leaves it alone. */
+  permanent_failure: boolean;
   attempts: number;
   sent_at: string | null;
+  bounced_at: string | null;
+  complained_at: string | null;
   store_name: string | null;
   store_url: string | null;
   app_name: string | null;
@@ -120,6 +149,35 @@ export interface CampaignFilters {
   search?: string;
   page?: number;
   per_page?: number;
+}
+
+export interface Suppression {
+  id: number;
+  email: string;
+  reason: SuppressionReason;
+  detail: string | null;
+  /** Unsubscribes and spam complaints were the merchant's choice: not removable. */
+  removable: boolean;
+  campaign: { id: number; name: string } | null;
+  created_by: UserRef | null;
+  created_at: string;
+}
+
+export interface SuppressionFilters {
+  reason?: SuppressionReason;
+  search?: string;
+  page?: number;
+  per_page?: number;
+}
+
+export interface SuppressionList extends ApiResponse<PaginatedResponse<Suppression>> {
+  counts: Partial<Record<SuppressionReason, number>>;
+}
+
+export interface SuppressionAddResult extends ApiResponse<null> {
+  added: number;
+  already: number;
+  invalid: string[];
 }
 
 export interface RecipientFilters {
@@ -190,6 +248,33 @@ export const campaignService = {
 
   cancel(id: number): Promise<ApiResponse<Campaign>> {
     return apiService.post<Campaign>(`/campaigns/${id}/cancel`);
+  },
+
+  /** Send later; `at` is an ISO 8601 timestamp. */
+  schedule(id: number, at: string): Promise<ApiResponse<Campaign>> {
+    return apiService.post<Campaign>(`/campaigns/${id}/schedule`, { scheduled_at: at });
+  },
+
+  /** Back to a draft. */
+  unschedule(id: number): Promise<ApiResponse<Campaign>> {
+    return apiService.post<Campaign>(`/campaigns/${id}/unschedule`);
+  },
+
+  retryFailed(id: number): Promise<ApiResponse<Campaign>> {
+    return apiService.post<Campaign>(`/campaigns/${id}/retry-failed`);
+  },
+
+  suppressions(filters?: SuppressionFilters): Promise<SuppressionList> {
+    return apiService.get<PaginatedResponse<Suppression>>(`/campaigns/suppressions${toQuery(filters, { skipEmpty: true })}`) as Promise<SuppressionList>;
+  },
+
+  /** `emails`: one per line, or separated by commas. */
+  addSuppressions(emails: string, detail: string | null): Promise<SuppressionAddResult> {
+    return apiService.post<null>('/campaigns/suppressions', { emails, detail }) as Promise<SuppressionAddResult>;
+  },
+
+  removeSuppression(id: number): Promise<ApiResponse<null>> {
+    return apiService.delete<null>(`/campaigns/suppressions/${id}`);
   },
 
   recipients(id: number, filters?: RecipientFilters): Promise<ApiResponse<PaginatedResponse<CampaignRecipient>>> {

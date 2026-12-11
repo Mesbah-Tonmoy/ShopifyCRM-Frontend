@@ -1,8 +1,9 @@
 import type { Tone } from '@/lib/tones';
-import type { Campaign, CampaignAudience, CampaignStatus, RecipientStatus } from '@/services/campaignService';
+import type { Campaign, CampaignAudience, CampaignStatus, RecipientStatus, SuppressionReason } from '@/services/campaignService';
 
 export const CAMPAIGN_STATUS: Record<CampaignStatus, { label: string; tone: Tone; live?: boolean }> = {
   draft: { label: 'Draft', tone: 'neutral' },
+  scheduled: { label: 'Scheduled', tone: 'info' },
   preparing: { label: 'Preparing', tone: 'info', live: true },
   sending: { label: 'Sending', tone: 'info', live: true },
   paused: { label: 'Paused', tone: 'warning', live: true },
@@ -17,15 +18,23 @@ export const RECIPIENT_STATUS: Record<RecipientStatus, { label: string; tone: To
   sent: { label: 'Sent', tone: 'success' },
   failed: { label: 'Failed', tone: 'danger' },
   skipped: { label: 'Skipped', tone: 'warning' },
+  bounced: { label: 'Bounced', tone: 'danger' },
+};
+
+export const SUPPRESSION_REASON: Record<SuppressionReason, { label: string; tone: Tone }> = {
+  unsubscribed: { label: 'Unsubscribed', tone: 'neutral' },
+  bounced: { label: 'Bounced', tone: 'danger' },
+  complained: { label: 'Marked as spam', tone: 'warning' },
+  manual: { label: 'Added by hand', tone: 'info' },
 };
 
 /** Statuses whose counters still move, so the page polls for them. */
 export const isInFlight = (status: CampaignStatus) => status === 'preparing' || status === 'sending';
 
-/** Share of recipients dealt with (sent, failed or skipped), 0–100. */
+/** Share of recipients dealt with (sent, failed, skipped or bounced), 0–100. */
 export const progressPercent = (campaign: Campaign) => {
   if (!campaign.total_recipients) return campaign.status === 'completed' ? 100 : 0;
-  const done = campaign.sent_count + campaign.failed_count + campaign.skipped_count;
+  const done = campaign.sent_count + campaign.failed_count + campaign.skipped_count + (campaign.bounced_count ?? 0);
   return Math.min(100, Math.round((done / campaign.total_recipients) * 100));
 };
 

@@ -178,6 +178,12 @@ const routes = [
         meta: { permission: 'campaigns.view' }
       },
       {
+        path: 'campaigns/suppressions',
+        name: 'campaign-suppressions',
+        component: () => import('@/views/campaigns/SuppressionsPage.vue'),
+        meta: { permission: 'campaigns.view' }
+      },
+      {
         path: 'feature-requests',
         name: 'feature-requests',
         component: () => import('@/views/FeatureRequestsPage.vue'),

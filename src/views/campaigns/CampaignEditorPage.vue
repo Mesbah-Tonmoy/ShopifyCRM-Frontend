@@ -157,12 +157,23 @@
             </Button>
             <span class="flex-1" />
             <span v-if="missing.length" class="text-sm text-muted-foreground">To send, add {{ missing.join(' and ') }}.</span>
+            <Button v-if="canSend" variant="outline" :disabled="busy || missing.length > 0" @click="openSchedule">
+              <CalendarClock />
+              Schedule…
+            </Button>
             <Button v-if="canSend" :disabled="busy || missing.length > 0" @click="sendNow">
               <Spinner v-if="busyAction === 'send'" />
               <Send v-else />
               Send now…
             </Button>
           </div>
+          <ScheduleDialog
+            v-model:open="scheduleOpen"
+            :audience-label="plural(funnel?.will_receive ?? 0, 'store')"
+            :busy="busyAction === 'schedule'"
+            :error="scheduleError"
+            @confirm="schedule"
+          />
         </div>
 
         <aside class="flex min-w-0 flex-[1_1_20rem] flex-col gap-4 lg:sticky lg:top-0">
@@ -177,7 +188,7 @@
 <script setup lang="ts">
 import { computed, defineComponent, h, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
-import { ArrowLeft, ArrowRight, FlaskConical, Send } from '@lucide/vue';
+import { ArrowLeft, ArrowRight, CalendarClock, FlaskConical, Send } from '@lucide/vue';
 import { cn } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
@@ -192,6 +203,7 @@ import AudienceBuilder from '@/components/campaigns/AudienceBuilder.vue';
 import AudienceFunnel from '@/components/campaigns/AudienceFunnel.vue';
 import CampaignStatusBadge from '@/components/campaigns/CampaignStatusBadge.vue';
 import EmailPreviewFrame from '@/components/campaigns/EmailPreviewFrame.vue';
+import ScheduleDialog from '@/components/campaigns/ScheduleDialog.vue';
 import VariablePicker from '@/components/campaigns/VariablePicker.vue';
 import { emptyAudience, plural } from '@/components/campaigns/campaignMeta';
 import {
@@ -243,7 +255,7 @@ const id = ref<number | null>(route.params.id && route.params.id !== 'new' ? Num
 const isNew = computed(() => id.value === null);
 const loading = ref(!isNew.value);
 const step = ref<string>('content');
-const busyAction = ref<'save' | 'test' | 'send' | null>(null);
+const busyAction = ref<'save' | 'test' | 'send' | 'schedule' | null>(null);
 const busy = computed(() => busyAction.value !== null);
 const leaving = ref(false);
 
@@ -463,7 +475,7 @@ const save = async (): Promise<boolean> => {
   }
 };
 
-const run = async (action: 'save' | 'test' | 'send', task: () => Promise<void>) => {
+const run = async (action: 'save' | 'test' | 'send' | 'schedule', task: () => Promise<void>) => {
   busyAction.value = action;
   try {
     await task();
@@ -520,6 +532,44 @@ const sendNow = async () => {
     }
   });
 };
+
+/* -- Schedule for later -- */
+const scheduleOpen = ref(false);
+const scheduleError = ref<string | null>(null);
+
+const openSchedule = async () => {
+  window.clearTimeout(funnelTimer);
+  const counted = await fetchFunnel();
+  if (!counted) {
+    toast.error('Could not count the audience', { description: 'Please try again.' });
+    return;
+  }
+  if (counted.will_receive === 0) {
+    toast.error('No one in this audience can receive the email.');
+    return;
+  }
+  scheduleError.value = null;
+  scheduleOpen.value = true;
+};
+
+const schedule = (at: string) => run('schedule', async () => {
+  scheduleError.value = null;
+  if (!(await save()) || id.value === null) return;
+  try {
+    const response = await campaignService.schedule(id.value, at);
+    toast.success(response.message || 'Scheduled');
+    scheduleOpen.value = false;
+    leaving.value = true;
+    router.push({ name: 'campaign-detail', params: { id: id.value } });
+  } catch (error) {
+    const fieldErrors = (error as ApiError).errors?.scheduled_at;
+    if (fieldErrors?.length) {
+      scheduleError.value = fieldErrors[0] ?? null;
+    } else {
+      toast.error('Could not schedule it', { description: errorMessage(error, 'Please try again.') });
+    }
+  }
+});
 
 /* -- Loading -- */
 const fill = (data: Campaign) => {

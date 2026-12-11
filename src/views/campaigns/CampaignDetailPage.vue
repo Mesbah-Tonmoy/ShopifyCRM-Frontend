@@ -12,6 +12,16 @@
         <template #actions>
           <CampaignStatusBadge :status="campaign.status" />
           <template v-if="canSend">
+            <Button v-if="campaign.status === 'scheduled'" variant="outline" :disabled="!!busy" @click="control('unschedule')">
+              <Spinner v-if="busy === 'unschedule'" />
+              <CalendarX2 v-else />
+              Unschedule
+            </Button>
+            <Button v-if="(campaign.retryable_count ?? 0) > 0" variant="outline" :disabled="!!busy" @click="control('retry')">
+              <Spinner v-if="busy === 'retry'" />
+              <RotateCcw v-else />
+              Retry failed
+            </Button>
             <Button v-if="campaign.status === 'sending'" variant="outline" :disabled="!!busy" @click="control('pause')">
               <Spinner v-if="busy === 'pause'" />
               <Pause v-else />
@@ -51,6 +61,10 @@
       <AppAlert v-else-if="campaign.status === 'paused'" tone="warning" title="Paused" class="mb-6">
         Nothing more is sent until you resume. {{ plural(pending, 'email') }} still to go.
       </AppAlert>
+      <AppAlert v-else-if="campaign.status === 'scheduled' && campaign.scheduled_at" tone="info" title="Scheduled" class="mb-6">
+        Goes out {{ formatDateTime(campaign.scheduled_at) }} ({{ formatRelative(campaign.scheduled_at) }}), to whoever is in the
+        audience at that moment. To change it, unschedule it first.
+      </AppAlert>
 
       <div class="mb-6 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
         <Card v-for="stat in stats" :key="stat.label" class="gap-1 px-5 py-4">
@@ -59,7 +73,7 @@
         </Card>
       </div>
 
-      <Card v-if="campaign.status !== 'draft'" class="mb-6 gap-3 px-5 py-4">
+      <Card v-if="!['draft', 'scheduled'].includes(campaign.status)" class="mb-6 gap-3 px-5 py-4">
         <div class="flex flex-wrap items-baseline justify-between gap-2 text-sm">
           <span class="font-medium">
             {{ campaign.status === 'preparing' ? 'Building the recipient list…' : `${progressPercent(campaign)}% done` }}
@@ -71,6 +85,12 @@
           <div v-if="campaign.sent_by"><dt class="inline">Sent by </dt><dd class="inline text-foreground">{{ campaign.sent_by.name }}</dd></div>
           <div v-if="campaign.created_by"><dt class="inline">Written by </dt><dd class="inline text-foreground">{{ campaign.created_by.name }}</dd></div>
           <div><dt class="inline">Via </dt><dd class="inline text-foreground">{{ providerLabel }}</dd></div>
+          <div v-if="campaign.bounced_count">
+            <dt class="inline">Bounced </dt><dd class="inline text-destructive tabular-nums">{{ formatCount(campaign.bounced_count) }}</dd>
+          </div>
+          <div v-if="campaign.complained_count">
+            <dt class="inline">Marked as spam </dt><dd class="inline text-destructive tabular-nums">{{ formatCount(campaign.complained_count) }}</dd>
+          </div>
         </dl>
       </Card>
 
@@ -114,7 +134,10 @@
                 <TableCell class="max-w-56 truncate px-6 py-4 text-muted-foreground">{{ row.store_name || row.store_url || '—' }}</TableCell>
                 <TableCell class="px-6 py-4 text-muted-foreground">{{ row.app_name ?? '—' }}</TableCell>
                 <TableCell class="max-w-72 px-6 py-4 whitespace-normal">
-                  <StatusBadge :tone="RECIPIENT_STATUS[row.status].tone">{{ RECIPIENT_STATUS[row.status].label }}</StatusBadge>
+                  <div class="flex flex-wrap gap-1.5">
+                    <StatusBadge :tone="RECIPIENT_STATUS[row.status].tone">{{ RECIPIENT_STATUS[row.status].label }}</StatusBadge>
+                    <StatusBadge v-if="row.complained_at" tone="warning">Marked as spam</StatusBadge>
+                  </div>
                   <span v-if="row.error" class="mt-1 block text-xs break-words text-muted-foreground">{{ row.error }}</span>
                 </TableCell>
                 <TableCell class="px-6 py-4 whitespace-nowrap text-muted-foreground">{{ formatDateTime(row.sent_at, '—') }}</TableCell>
@@ -142,7 +165,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
-import { ArrowLeft, Ban, Copy, Pause, Pencil, Play, Users } from '@lucide/vue';
+import { ArrowLeft, Ban, CalendarX2, Copy, Pause, Pencil, Play, RotateCcw, Users } from '@lucide/vue';
 import { cn } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
@@ -159,14 +182,17 @@ import StatusBadge from '@/components/common/StatusBadge.vue';
 import CampaignProgress from '@/components/campaigns/CampaignProgress.vue';
 import CampaignStatusBadge from '@/components/campaigns/CampaignStatusBadge.vue';
 import { RECIPIENT_STATUS, formatCount, isInFlight, plural, progressPercent } from '@/components/campaigns/campaignMeta';
-import { campaignService, type Campaign, type CampaignRecipient, type RecipientStatus } from '@/services/campaignService';
+import { campaignService, type Campaign, type CampaignProgress as Progress, type CampaignRecipient, type RecipientStatus } from '@/services/campaignService';
 import { useAuthStore } from '@/stores/auth';
 import { confirmDialog } from '@/utils/confirm';
 import { formatDateTime, formatRelative } from '@/utils/date';
 import { errorMessage } from '@/utils/errors';
 import { toast } from '@/utils/toast';
+import echo from '@/utils/echo';
 
+// Polling is the fallback; once live updates arrive it only double-checks.
 const POLL_MS = 4000;
+const LIVE_POLL_MS = 20000;
 
 const route = useRoute();
 const router = useRouter();
@@ -176,16 +202,16 @@ const canManage = computed(() => authStore.hasPermission('campaigns.manage'));
 
 const id = Number(route.params.id);
 const campaign = ref<Campaign | null>(null);
-const busy = ref<'pause' | 'resume' | 'cancel' | 'duplicate' | null>(null);
+const busy = ref<keyof typeof CONTROLS | 'duplicate' | null>(null);
 
 const pending = computed(() => {
   const c = campaign.value;
-  return c ? Math.max(0, c.total_recipients - c.sent_count - c.failed_count - c.skipped_count) : 0;
+  return c ? Math.max(0, c.total_recipients - c.sent_count - c.failed_count - c.skipped_count - c.bounced_count) : 0;
 });
 
 const stats = computed(() => {
   const c = campaign.value!;
-  const draft = c.status === 'draft';
+  const draft = c.status === 'draft' || c.status === 'scheduled';
   return [
     { label: 'Recipients', value: draft ? '—' : formatCount(c.total_recipients), class: '' },
     { label: 'Sent', value: draft ? '—' : formatCount(c.sent_count), class: '' },
@@ -276,23 +302,55 @@ const load = async ({ quiet = false } = {}) => {
 };
 
 let pollTimer: number | undefined;
+const live = ref(false);
 const schedulePoll = () => {
   window.clearTimeout(pollTimer);
   if (!campaign.value || !isInFlight(campaign.value.status)) return;
   pollTimer = window.setTimeout(async () => {
     await Promise.all([load({ quiet: true }), loadRecipients(recipientPage.value, { quiet: true })]);
     schedulePoll();
-  }, POLL_MS);
+  }, live.value ? LIVE_POLL_MS : POLL_MS);
 };
 
 watch(() => campaign.value?.status, schedulePoll);
+
+/* -- Live progress (CampaignProgressUpdated over Reverb) -- */
+const channel = `campaigns.${id}`;
+let recipientsTimer: number | undefined;
+const onProgress = (event: { campaign: Progress }) => {
+  if (!campaign.value || event.campaign.id !== id) return;
+  const wasLive = live.value;
+  live.value = true;
+  campaign.value = { ...campaign.value, ...event.campaign };
+  if (!wasLive) schedulePoll();
+  // Several chunks may report within a second; refresh the table once.
+  window.clearTimeout(recipientsTimer);
+  recipientsTimer = window.setTimeout(() => loadRecipients(recipientPage.value, { quiet: true }), 1000);
+  // retryable_count is not in the event; fetch it once the campaign settles.
+  if (['completed', 'paused'].includes(event.campaign.status)) load({ quiet: true });
+};
+
 onBeforeUnmount(() => {
   window.clearTimeout(pollTimer);
   window.clearTimeout(searchTimer);
+  window.clearTimeout(recipientsTimer);
+  echo.leave(channel);
 });
 
 /* -- Actions -- */
 const CONTROLS = {
+  unschedule: { call: campaignService.unschedule, done: 'Back to draft', confirm: null },
+  retry: {
+    call: campaignService.retryFailed,
+    done: 'Retrying the failed emails',
+    confirm: {
+      title: 'Retry the failed emails?',
+      description: 'Emails that failed for a temporary reason are sent again. Addresses that were refused outright are left alone.',
+      confirmText: 'Retry',
+      cancelText: 'Not now',
+      destructive: false,
+    },
+  },
   pause: { call: campaignService.pause, done: 'Paused', confirm: null },
   resume: { call: campaignService.resume, done: 'Sending resumed', confirm: null },
   cancel: {
@@ -342,5 +400,6 @@ const duplicate = async () => {
 onMounted(async () => {
   await load();
   loadRecipients();
+  echo.private(channel).listen('.campaign.progress', onProgress);
 });
 </script>

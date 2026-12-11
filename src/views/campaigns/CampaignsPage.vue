@@ -2,6 +2,10 @@
   <div>
     <PageHeader title="Campaigns" description="Marketing emails to the stores using your apps, sent in the background.">
       <template #actions>
+        <Button variant="outline" @click="router.push({ name: 'campaign-suppressions' })">
+          <MailX />
+          Do-not-email list
+        </Button>
         <Button v-if="canManage" @click="router.push({ name: 'campaign-edit', params: { id: 'new' } })">
           <Plus />
           New campaign
@@ -66,10 +70,10 @@
                 <span v-if="item.subject" class="block truncate text-xs text-muted-foreground">{{ item.subject }}</span>
               </TableCell>
               <TableCell class="px-6 py-4"><CampaignStatusBadge :status="item.status" /></TableCell>
-              <TableCell class="px-6 py-4 tabular-nums">{{ item.status === 'draft' ? '—' : formatCount(item.total_recipients) }}</TableCell>
+              <TableCell class="px-6 py-4 tabular-nums">{{ notStarted(item) ? '—' : formatCount(item.total_recipients) }}</TableCell>
               <TableCell class="px-6 py-4"><CampaignProgress :campaign="item" /></TableCell>
               <TableCell class="px-6 py-4 tabular-nums" :class="item.failed_count ? 'text-destructive' : 'text-muted-foreground'">
-                {{ item.status === 'draft' ? '—' : formatCount(item.failed_count) }}
+                {{ notStarted(item) ? '—' : formatCount(item.failed_count) }}
               </TableCell>
               <TableCell class="px-6 py-4 text-muted-foreground">{{ item.created_by?.name ?? '—' }}</TableCell>
               <TableCell class="px-6 py-4 whitespace-nowrap text-muted-foreground">{{ formatDate(item.started_at, '—') }}</TableCell>
@@ -117,7 +121,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useRouter, type RouteLocationRaw } from 'vue-router';
-import { Copy, Eye, Pencil, Plus, Send, Trash2 } from '@lucide/vue';
+import { Copy, Eye, MailX, Pencil, Plus, Send, Trash2 } from '@lucide/vue';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from '@/components/ui/empty';
@@ -156,6 +160,9 @@ const statusOptions: { value: CampaignStatus | 'all'; label: string }[] = [
   { value: 'all', label: 'All statuses' },
   ...(Object.entries(CAMPAIGN_STATUS) as [CampaignStatus, { label: string }][]).map(([value, meta]) => ({ value, label: meta.label })),
 ];
+
+/** Drafts and scheduled campaigns have no recipient list yet. */
+const notStarted = (item: Campaign) => item.status === 'draft' || item.status === 'scheduled';
 
 const filtered = computed(() => search.value.trim() !== '' || status.value !== 'all');
 
