@@ -34,13 +34,15 @@
             v-else
             id="confirm-input"
             v-model="text"
-            :type="input.type === 'password' ? 'password' : 'text'"
+            :type="input.type"
             :autocomplete="input.type === 'password' ? 'current-password' : undefined"
             :placeholder="input.placeholder"
+            :min="input.min"
             :aria-invalid="!!error"
             @keydown.enter.prevent="confirm"
           />
         </template>
+        <FieldDescription v-if="input.hint">{{ input.hint }}</FieldDescription>
         <FieldError v-if="error">{{ error }}</FieldError>
       </Field>
 
@@ -68,7 +70,7 @@ import {
 } from '@/components/ui/alert-dialog';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
-import { Field, FieldError, FieldLabel } from '@/components/ui/field';
+import { Field, FieldDescription, FieldError, FieldLabel } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Textarea } from '@/components/ui/textarea';

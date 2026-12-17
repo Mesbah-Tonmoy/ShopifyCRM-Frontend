@@ -13,6 +13,7 @@ import { Switch } from '@/components/ui/switch';
 import PageHeader from '@/components/common/PageHeader.vue';
 import MailDeliverySettings from '@/components/integrations/MailDeliverySettings.vue';
 import GoogleChatSettings from '@/components/integrations/GoogleChatSettings.vue';
+import OpenAiSettings from '@/components/integrations/OpenAiSettings.vue';
 import { errorMessage } from '@/utils/errors';
 
 interface IntegrationField {
@@ -134,7 +135,7 @@ const save = async (key: string) => {
 
 <template>
   <div>
-    <PageHeader title="Integrations" description="Connect Slack and Google Chat, and choose how this CRM sends email" />
+    <PageHeader title="Integrations" description="Connect Slack, Google Chat and OpenAI, and choose how this CRM sends email" />
 
     <div v-if="loading" class="flex justify-center py-12">
       <LoadingIcon size="md" />
@@ -201,6 +202,8 @@ const save = async (key: string) => {
       </Card>
 
       <GoogleChatSettings />
+
+      <OpenAiSettings />
 
       <MailDeliverySettings />
     </div>

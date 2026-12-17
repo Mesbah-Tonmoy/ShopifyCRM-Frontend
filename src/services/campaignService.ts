@@ -97,7 +97,19 @@ export interface AudienceOptions {
   apps: { id: number; app_name: string; plans: string[] }[];
   plan_statuses: string[];
   shopify_plans: string[];
+  /** OpenAI is set up, so "Write with AI" is offered. */
+  ai_available: boolean;
 }
+
+/** What "Write with AI" returns; nothing is saved until the user saves. */
+export interface AiDraft {
+  subject: string;
+  preheader: string;
+  body_html: string;
+}
+
+/** One message in a Write with AI conversation. */
+export type AiTurn = { role: 'user'; text: string; image: File | null } | { role: 'assistant'; draft: AiDraft };
 
 export interface AudienceSample {
   installation_id: number;
@@ -279,6 +291,31 @@ export const campaignService = {
 
   recipients(id: number, filters?: RecipientFilters): Promise<ApiResponse<PaginatedResponse<CampaignRecipient>>> {
     return apiService.get<PaginatedResponse<CampaignRecipient>>(`/campaigns/${id}/recipients${toQuery(filters, { skipEmpty: true })}`);
+  },
+
+  /** Draft the email with AI from a description and/or a screenshot. */
+  /**
+   * A first draft, or - with `history`, the conversation so far - a revision
+   * of its last draft. Nothing is kept server-side, so the whole conversation
+   * (screenshots included) is sent each time.
+   */
+  aiDraft(input: { prompt: string; image: File | null; appIds: number[]; history?: AiTurn[] }): Promise<ApiResponse<AiDraft>> {
+    const form = new FormData();
+    form.append('prompt', input.prompt);
+    if (input.image) form.append('image', input.image);
+    input.appIds.forEach((id) => form.append('app_ids[]', String(id)));
+    (input.history ?? []).forEach((turn, i) => {
+      form.append(`history[${i}][role]`, turn.role);
+      if (turn.role === 'user') {
+        form.append(`history[${i}][text]`, turn.text);
+        if (turn.image) form.append(`history[${i}][image]`, turn.image);
+      } else {
+        form.append(`history[${i}][subject]`, turn.draft.subject);
+        form.append(`history[${i}][preheader]`, turn.draft.preheader);
+        form.append(`history[${i}][body_html]`, turn.draft.body_html);
+      }
+    });
+    return apiService.postForm<AiDraft>('/campaigns/ai-draft', form);
   },
 
   /** An image placed inside the body by the editor; returns its public URL. */

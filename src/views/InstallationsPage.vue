@@ -31,6 +31,7 @@ import { toQuery } from '@/utils/query';
 import DateRangePicker, { toDateFilter, type DateFilter } from '@/components/common/DateRangePicker.vue';
 import dayjs from 'dayjs';
 import { saveBlob } from '@/utils/export';
+import { countryName } from '@/utils/country';
 import { apiService } from '@/config/api';
 import { toast } from '@/utils/toast';
 import type { Tone } from '@/lib/tones';
@@ -262,6 +263,7 @@ const columns = computed(() => [
   ...(appId.value ? [] : [{ key: 'app_name', label: 'App' }]),
   { key: 'store_name', label: 'Store' },
   { key: 'email', label: 'Email' },
+  { key: 'country_code', label: 'Country' },
   { key: 'app_plan', label: 'Plan' },
   { key: 'shopify_plan', label: 'Shopify Plan' },
   { key: 'is_active', label: 'Status' },
@@ -588,6 +590,7 @@ const getShopifyPlan = (shopifyPlan: string | null) => {
                   <TableCell v-if="!appId" class="px-6 py-4"><SkeletonLoader width="100px" height="16px" /></TableCell>
                   <TableCell class="px-6 py-4"><SkeletonLoader width="150px" height="24px" custom-class="rounded-full" /></TableCell>
                   <TableCell class="px-6 py-4"><SkeletonLoader width="200px" height="16px" /></TableCell>
+                  <TableCell class="px-6 py-4"><SkeletonLoader width="90px" height="16px" /></TableCell>
                   <TableCell class="px-6 py-4"><SkeletonLoader width="80px" height="24px" custom-class="rounded-full" /></TableCell>
                   <TableCell class="px-6 py-4"><SkeletonLoader width="100px" height="24px" custom-class="rounded-full" /></TableCell>
                   <TableCell class="px-6 py-4"><SkeletonLoader width="60px" height="24px" custom-class="rounded-full" /></TableCell>
@@ -626,6 +629,10 @@ const getShopifyPlan = (shopifyPlan: string | null) => {
                 </TableCell>
                 <TableCell class="px-6 py-4 text-muted-foreground">
                   {{ installation.email }}
+                </TableCell>
+                <TableCell class="px-6 py-4 text-muted-foreground" :title="installation.timezone ?? undefined">
+                  <span v-if="installation.country_code">{{ countryName(installation.country_code) }}</span>
+                  <span v-else class="text-sm italic">Unknown</span>
                 </TableCell>
                 <TableCell class="px-6 py-4 whitespace-normal">
                   <div v-if="plan" class="flex flex-col gap-1.5">

@@ -76,6 +76,10 @@ export interface Installation {
   email: string;
   shop_owner_name: string | null;
   currency: string;
+  /** IANA name, e.g. "Asia/Dhaka"; reported by the app. */
+  timezone: string | null;
+  /** ISO 3166-1 alpha-2, e.g. "BD"; reported by the app. */
+  country_code: string | null;
   shopify_plan: string | null;
   app_plan: string | null;
   plan_started_at: string | null;

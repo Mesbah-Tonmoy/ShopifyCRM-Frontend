@@ -8,10 +8,14 @@ import { shallowRef } from 'vue';
  */
 
 export interface ConfirmInput {
-  type: 'text' | 'password' | 'textarea' | 'select' | 'checkbox';
+  type: 'text' | 'password' | 'textarea' | 'select' | 'checkbox' | 'datetime-local';
   /** Field label; for a checkbox, the text beside it. */
   label?: string;
   placeholder?: string;
+  /** Small print under the field. */
+  hint?: string;
+  /** Earliest value for `datetime-local`, as "YYYY-MM-DDTHH:mm" local time. */
+  min?: string;
   /** Choices for `select`. */
   options?: { value: string; label: string }[];
   initialValue?: string | boolean;

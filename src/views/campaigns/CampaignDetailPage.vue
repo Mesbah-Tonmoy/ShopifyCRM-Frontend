@@ -58,6 +58,10 @@
       <AppAlert v-if="campaign.status === 'failed' && campaign.error" tone="danger" title="This campaign could not be sent" class="mb-6">
         {{ campaign.error }}
       </AppAlert>
+      <AppAlert v-else-if="waitingForWorker" tone="warning" title="Waiting for the campaign worker" class="mb-6">
+        The recipient list is built by the background worker for the campaigns queue. Nothing has been sent yet; if that worker
+        isn't running, it carries on as soon as it starts.
+      </AppAlert>
       <AppAlert v-else-if="campaign.status === 'paused'" tone="warning" title="Paused" class="mb-6">
         Nothing more is sent until you resume. {{ plural(pending, 'email') }} still to go.
       </AppAlert>
@@ -207,6 +211,14 @@ const busy = ref<keyof typeof CONTROLS | 'duplicate' | null>(null);
 const pending = computed(() => {
   const c = campaign.value;
   return c ? Math.max(0, c.total_recipients - c.sent_count - c.failed_count - c.skipped_count - c.bounced_count) : 0;
+});
+
+// Building the list takes seconds; a couple of minutes means no worker has
+// picked the job up. Re-evaluated on every poll, as each load replaces the
+// campaign.
+const waitingForWorker = computed(() => {
+  const c = campaign.value;
+  return !!c && c.status === 'preparing' && Date.now() - new Date(c.updated_at).getTime() > 2 * 60_000;
 });
 
 const stats = computed(() => {

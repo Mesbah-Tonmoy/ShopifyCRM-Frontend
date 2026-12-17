@@ -57,6 +57,10 @@
               <div class="flex items-center gap-2">
                 <FieldLabel>Body</FieldLabel>
                 <span class="flex-1" />
+                <Button v-if="audienceOptions?.ai_available" variant="ghost" size="sm" @click="aiOpen = true">
+                  <Sparkles />
+                  Write with AI
+                </Button>
                 <VariablePicker @pick="(text) => bodyEditor?.insertText(text)" />
               </div>
               <RichTextEditor
@@ -70,6 +74,12 @@
                 @update:json="(json) => (form.body_json = json)"
               />
               <FieldDescription>An unsubscribe link and the footer are added to every email automatically.</FieldDescription>
+              <AiDraftDialog
+                v-model:open="aiOpen"
+                :app-ids="form.audience.apps.map((app) => app.app_id)"
+                :replaces="!!form.subject.trim() || !!form.preheader.trim() || !bodyIsEmpty"
+                @apply="applyAiDraft"
+              />
               <FieldError v-if="errors.body_html">{{ errors.body_html }}</FieldError>
             </Field>
 
@@ -157,8 +167,9 @@
             </Button>
             <span class="flex-1" />
             <span v-if="missing.length" class="text-sm text-muted-foreground">To send, add {{ missing.join(' and ') }}.</span>
-            <Button v-if="canSend" variant="outline" :disabled="busy || missing.length > 0" @click="openSchedule">
-              <CalendarClock />
+            <Button v-if="canSend" variant="outline" :disabled="busy || missing.length > 0" @click="schedule">
+              <Spinner v-if="busyAction === 'schedule'" />
+              <CalendarClock v-else />
               Schedule…
             </Button>
             <Button v-if="canSend" :disabled="busy || missing.length > 0" @click="sendNow">
@@ -167,13 +178,6 @@
               Send now…
             </Button>
           </div>
-          <ScheduleDialog
-            v-model:open="scheduleOpen"
-            :audience-label="plural(funnel?.will_receive ?? 0, 'store')"
-            :busy="busyAction === 'schedule'"
-            :error="scheduleError"
-            @confirm="schedule"
-          />
         </div>
 
         <aside class="flex min-w-0 flex-[1_1_20rem] flex-col gap-4 lg:sticky lg:top-0">
@@ -188,7 +192,7 @@
 <script setup lang="ts">
 import { computed, defineComponent, h, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
-import { ArrowLeft, ArrowRight, CalendarClock, FlaskConical, Send } from '@lucide/vue';
+import { ArrowLeft, ArrowRight, CalendarClock, FlaskConical, Send, Sparkles } from '@lucide/vue';
 import { cn } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
@@ -199,15 +203,16 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import AppAlert from '@/components/common/AppAlert.vue';
 import PageHeader from '@/components/common/PageHeader.vue';
 import RichTextEditor from '@/components/common/RichTextEditor.vue';
+import AiDraftDialog from '@/components/campaigns/AiDraftDialog.vue';
 import AudienceBuilder from '@/components/campaigns/AudienceBuilder.vue';
 import AudienceFunnel from '@/components/campaigns/AudienceFunnel.vue';
 import CampaignStatusBadge from '@/components/campaigns/CampaignStatusBadge.vue';
 import EmailPreviewFrame from '@/components/campaigns/EmailPreviewFrame.vue';
-import ScheduleDialog from '@/components/campaigns/ScheduleDialog.vue';
 import VariablePicker from '@/components/campaigns/VariablePicker.vue';
 import { emptyAudience, plural } from '@/components/campaigns/campaignMeta';
 import {
   campaignService,
+  type AiDraft,
   type AudienceOptions,
   type AudiencePreview,
   type Campaign,
@@ -533,11 +538,37 @@ const sendNow = async () => {
   });
 };
 
-/* -- Schedule for later -- */
-const scheduleOpen = ref(false);
-const scheduleError = ref<string | null>(null);
+/* -- Write with AI -- */
+const aiOpen = ref(false);
 
-const openSchedule = async () => {
+const applyAiDraft = (draft: AiDraft) => {
+  const before = { subject: form.subject, preheader: form.preheader, body_html: form.body_html, body_json: form.body_json };
+  form.subject = draft.subject;
+  form.preheader = draft.preheader;
+  form.body_html = draft.body_html;
+  // The editor's saved document no longer matches; reopen from the HTML.
+  form.body_json = null;
+  toast.success('Draft written', {
+    description: 'Check it over, especially links and facts, before sending.',
+    action: {
+      label: 'Undo',
+      onClick: () => Object.assign(form, before),
+    },
+  });
+};
+
+/* -- Schedule for later -- */
+const pad = (value: number) => String(value).padStart(2, '0');
+/** A Date as the value of a datetime-local input, in local time. */
+const toLocalInput = (date: Date) =>
+  `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
+
+/**
+ * Asked in the app-wide dialog, like Send now: a dialog owned by this page
+ * would still be closing when the page navigates away, and unmounting it
+ * mid-animation could leave the next page blank.
+ */
+const schedule = async () => {
   window.clearTimeout(funnelTimer);
   const counted = await fetchFunnel();
   if (!counted) {
@@ -548,28 +579,46 @@ const openSchedule = async () => {
     toast.error('No one in this audience can receive the email.');
     return;
   }
-  scheduleError.value = null;
-  scheduleOpen.value = true;
-};
 
-const schedule = (at: string) => run('schedule', async () => {
-  scheduleError.value = null;
-  if (!(await save()) || id.value === null) return;
-  try {
-    const response = await campaignService.schedule(id.value, at);
-    toast.success(response.message || 'Scheduled');
-    scheduleOpen.value = false;
-    leaving.value = true;
-    router.push({ name: 'campaign-detail', params: { id: id.value } });
-  } catch (error) {
-    const fieldErrors = (error as ApiError).errors?.scheduled_at;
-    if (fieldErrors?.length) {
-      scheduleError.value = fieldErrors[0] ?? null;
-    } else {
+  // Default: a round hour, about an hour from now.
+  const suggested = new Date(Date.now() + 15 * 60_000);
+  suggested.setMinutes(0, 0, 0);
+  suggested.setHours(suggested.getHours() + 1);
+
+  const { confirmed, value } = await confirmDialog({
+    title: 'Schedule this campaign',
+    description:
+      `It goes out on its own at this time, to whoever is in the audience then (now ${plural(counted.will_receive, 'store')}). `
+      + "It can't be edited while scheduled; unschedule it first.",
+    confirmText: 'Schedule',
+    input: {
+      type: 'datetime-local',
+      label: 'Send at',
+      initialValue: toLocalInput(suggested),
+      min: toLocalInput(new Date(Date.now() + 5 * 60_000)),
+      hint: `Your time zone (${Intl.DateTimeFormat().resolvedOptions().timeZone}).`,
+      validate: (picked) => {
+        const at = new Date(String(picked));
+        if (!picked || Number.isNaN(at.getTime())) return 'Pick a date and time.';
+        if (at.getTime() < Date.now() + 2 * 60_000) return 'Pick a time at least a couple of minutes from now.';
+        return null;
+      },
+    },
+  });
+  if (!confirmed) return;
+
+  await run('schedule', async () => {
+    if (!(await save()) || id.value === null) return;
+    try {
+      const response = await campaignService.schedule(id.value, new Date(String(value)).toISOString());
+      toast.success(response.message || 'Scheduled');
+      leaving.value = true;
+      router.push({ name: 'campaign-detail', params: { id: id.value } });
+    } catch (error) {
       toast.error('Could not schedule it', { description: errorMessage(error, 'Please try again.') });
     }
-  }
-});
+  });
+};
 
 /* -- Loading -- */
 const fill = (data: Campaign) => {
