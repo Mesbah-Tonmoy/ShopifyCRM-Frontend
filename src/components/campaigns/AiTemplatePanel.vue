@@ -1,0 +1,302 @@
+<template>
+  <Empty v-if="aiAvailable === false" class="rounded-xl border border-dashed py-12">
+    <EmptyHeader>
+      <EmptyMedia variant="icon"><Sparkles /></EmptyMedia>
+      <EmptyTitle>Connect OpenAI to use AI templates</EmptyTitle>
+      <EmptyDescription>Add an API key and pick a model on the Integrations page. The manual editor works without it.</EmptyDescription>
+    </EmptyHeader>
+    <EmptyContent v-if="authStore.hasPermission('integrations.view')">
+      <Button @click="router.push({ name: 'integrations' })">Open Integrations</Button>
+    </EmptyContent>
+  </Empty>
+
+  <div v-else-if="aiAvailable === undefined || (hasCampaign && !design.loaded && !design.failed)" class="flex justify-center rounded-xl border border-dashed py-16">
+    <Spinner class="size-5 text-muted-foreground" />
+  </div>
+
+  <AppAlert v-else-if="design.failed" tone="danger" title="Could not load the conversation">
+    <Button variant="outline" size="sm" class="mt-2" @click="design.refresh()"><RotateCcw />Try again</Button>
+  </AppAlert>
+
+  <div v-else class="flex flex-col gap-4">
+    <ol v-if="thread.length" ref="threadBox" class="custom-scrollbar flex max-h-110 flex-col gap-4 overflow-y-auto pr-1" aria-label="Conversation" aria-live="polite">
+      <template v-for="item in thread" :key="item.key">
+        <li v-if="item.kind === 'edit'" class="flex flex-col items-start gap-3">
+          <p class="text-sm leading-6">You edited the HTML. I will work from your version from here on.</p>
+          <VersionChip :version="item.version" :current="design.state.version_id" :disabled="locked" @use="design.use" />
+        </li>
+
+        <template v-else>
+          <li class="ml-auto flex max-w-[85%] flex-col items-end gap-2">
+            <div v-if="item.run.images.length" class="flex flex-wrap justify-end gap-2">
+              <img v-for="image in item.run.images" :key="image.id" :src="image.url" :alt="image.alt ?? image.filename" :title="image.filename" class="h-20 max-w-40 rounded-lg border object-cover" />
+            </div>
+            <p v-if="item.run.prompt" class="rounded-2xl bg-muted px-4 py-2.5 text-sm break-words whitespace-pre-wrap">{{ item.run.prompt }}</p>
+          </li>
+
+          <li v-if="item.run.status === 'completed'" class="flex flex-col items-start gap-3">
+            <p class="text-sm leading-6 break-words">{{ item.run.message }}<template v-if="item.run.id === design.filledBy"> The subject and preview text are filled in above.</template></p>
+            <div v-if="item.run.id === latest?.id && suggestion" class="flex w-full flex-wrap items-center gap-2 rounded-xl border px-3 py-2">
+              <span class="min-w-0 flex-1 text-sm break-words"><span class="text-muted-foreground">Suggested subject: </span>{{ suggestion.subject }}</span>
+              <Button variant="outline" size="sm" @click="useSuggestion">Use it</Button>
+            </div>
+            <VersionChip v-if="item.version" :version="item.version" :current="design.state.version_id" :disabled="locked" @use="design.use" />
+          </li>
+
+          <li v-else-if="item.run.status === 'failed'">
+            <AppAlert tone="danger" title="The design could not be generated">
+              <p>{{ sentence(item.run.error ?? '') }} Your prompt is kept, and the current design has not changed.</p>
+              <Button v-if="item.run.id === latest?.id" variant="outline" size="sm" class="mt-3 text-foreground" :disabled="locked" @click="again(item.run)"><RotateCcw />Try again</Button>
+            </AppAlert>
+          </li>
+
+          <li v-else-if="item.run.status === 'cancelled'" class="text-sm text-muted-foreground">Stopped. The design has not changed.</li>
+
+          <li v-else class="flex items-center gap-3 text-sm text-muted-foreground">
+            <Spinner />
+            {{ item.run.status === 'queued' ? 'Waiting to start…' : 'Designing the email. This can take a few minutes; you can leave this page.' }}
+          </li>
+        </template>
+      </template>
+    </ol>
+
+    <div
+      :class="cn(
+        'rounded-2xl border border-input bg-background transition-shadow focus-within:border-ring focus-within:ring-3 focus-within:ring-ring/50',
+        dragging && 'border-ring ring-3 ring-ring/50',
+      )"
+      @dragover.prevent="dragging = true"
+      @dragleave="dragging = false"
+      @drop.prevent="onDrop"
+    >
+      <div v-if="images.length || uploading" class="flex flex-wrap gap-2 px-3 pt-3">
+        <div v-for="image in images" :key="image.id" class="relative">
+          <img :src="image.url" :alt="image.alt ?? image.filename" :title="image.filename" class="size-16 rounded-xl border object-cover" />
+          <button
+            type="button"
+            class="absolute -top-1.5 -right-1.5 flex size-5 items-center justify-center rounded-full bg-foreground text-background outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
+            :aria-label="`Remove ${image.filename}`"
+            @click="images = images.filter((other) => other.id !== image.id)"
+          >
+            <X class="size-3" />
+          </button>
+        </div>
+        <div v-for="i in uploading" :key="`uploading-${i}`" class="flex size-16 items-center justify-center rounded-xl border"><Spinner class="text-muted-foreground" /></div>
+      </div>
+
+      <textarea
+        ref="promptBox"
+        v-model="prompt"
+        class="field-sizing-content block max-h-72 w-full resize-none bg-transparent px-4 pt-3.5 pb-1 text-sm leading-6 outline-none placeholder:text-muted-foreground"
+        :class="design.current ? 'min-h-12' : 'min-h-24'"
+        maxlength="4000"
+        aria-label="Describe the email"
+        :placeholder="design.current ? 'Ask for a change, e.g. a shorter headline, or our new logo at the top' : 'Describe the email: what it is about, who it is for, and what they should do. Add images to use in it, or a screenshot of an email you like.'"
+        @paste="onPaste"
+        @keydown.enter.exact="onEnter"
+      />
+
+      <div class="flex items-center gap-1 px-2 pb-2">
+        <DropdownMenu>
+          <DropdownMenuTrigger as-child>
+            <Button variant="ghost" size="icon" aria-label="Add image" title="Add image"><Plus class="size-5" /></Button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="start" side="top" class="w-60">
+            <DropdownMenuItem @select="fileInput?.click()"><Upload />Upload image</DropdownMenuItem>
+            <DropdownMenuItem @select="pickImage"><Images />Choose from media library</DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
+        <input ref="fileInput" type="file" multiple :accept="IMAGE_TYPES" class="hidden" @change="onFiles" />
+        <span class="hidden truncate text-xs text-muted-foreground sm:block">Paste or drop images here</span>
+        <span class="flex-1" />
+        <Button v-if="design.active" variant="outline" size="icon" aria-label="Stop" title="Stop" :disabled="design.working" @click="design.stop()"><Square class="size-3.5" /></Button>
+        <Button v-else size="icon" aria-label="Send" title="Send (Enter)" :disabled="!canSend" @click="send">
+          <Spinner v-if="starting" />
+          <ArrowUp v-else />
+        </Button>
+      </div>
+    </div>
+
+    <div v-if="!design.active && !prompt" class="flex flex-wrap gap-2">
+      <button
+        v-for="idea in design.current ? CHANGES : IDEAS"
+        :key="idea"
+        type="button"
+        class="rounded-full border px-3 py-1.5 text-left text-sm text-muted-foreground transition-colors outline-none hover:bg-muted hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50"
+        @click="takeIdea(idea)"
+      >
+        {{ idea }}
+      </button>
+    </div>
+
+    <p class="text-sm text-muted-foreground">Check links, prices and dates yourself. An unsubscribe link and the footer are added to every email automatically.</p>
+
+    <MediaPickerDialog ref="picker" />
+  </div>
+</template>
+
+<script setup lang="ts">
+import { computed, nextTick, ref, toRefs, watch } from 'vue';
+import { useRouter } from 'vue-router';
+import { ArrowUp, Images, Plus, RotateCcw, Sparkles, Square, Upload, X } from '@lucide/vue';
+import { cn } from '@/lib/utils';
+import { Button } from '@/components/ui/button';
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
+import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from '@/components/ui/empty';
+import { Spinner } from '@/components/ui/spinner';
+import AppAlert from '@/components/common/AppAlert.vue';
+import type { EmailDesign } from '@/composables/useEmailDesign';
+import { IMAGE_TYPES, imagesIn, uploadMedia } from '@/composables/useMediaLibrary';
+import type { DesignRun, DesignVersion } from '@/services/campaignService';
+import { useAuthStore } from '@/stores/auth';
+import { toast } from '@/utils/toast';
+import MediaPickerDialog from './MediaPickerDialog.vue';
+import VersionChip from './VersionChip.vue';
+import type { EmailContentForm } from './emailContent';
+
+/**
+ * "AI template": ask for an email in words and images, then for changes to it.
+ * The conversation is kept with the campaign, so it is still there tomorrow.
+ */
+const props = defineProps<{
+  design: EmailDesign;
+  /** Undefined until it is known. */
+  aiAvailable?: boolean;
+  /** False for a new campaign that was not saved yet. */
+  hasCampaign: boolean;
+  /** Saves a new campaign first, so the design has somewhere to go. False when that failed. */
+  beforeGenerate: () => Promise<boolean>;
+}>();
+const content = defineModel<EmailContentForm>({ required: true });
+
+/** Mirrors TemplateWriter::MAX_IMAGES. */
+const MAX_IMAGES = 3;
+const IDEAS = ['Year-end offer: 40% off yearly plans until December 24', 'Announce our new bundle discounts feature', 'Win back stores that uninstalled'];
+const CHANGES = ['Make the button blue', 'Make it shorter', 'Write a new headline'];
+
+const router = useRouter();
+const authStore = useAuthStore();
+
+const { prompt, images } = toRefs(props.design.draft);
+const uploading = ref(0);
+const starting = ref(false);
+const dragging = ref(false);
+const promptBox = ref<HTMLTextAreaElement | null>(null);
+const threadBox = ref<HTMLOListElement | null>(null);
+const fileInput = ref<HTMLInputElement | null>(null);
+const picker = ref<InstanceType<typeof MediaPickerDialog> | null>(null);
+
+const locked = computed(() => !!props.design.active || props.design.working || starting.value);
+const canSend = computed(() => !locked.value && !uploading.value && (!!prompt.value.trim() || images.value.length > 0));
+
+/* -- The conversation: requests, and edits made by hand in between -- */
+type ThreadItem = { key: string; at: string } & ({ kind: 'run'; run: DesignRun; version: DesignVersion | null } | { kind: 'edit'; version: DesignVersion });
+
+const thread = computed<ThreadItem[]>(() => {
+  const { runs, versions } = props.design.state;
+  return [
+    ...runs.map((run) => ({ key: `run-${run.id}`, at: run.created_at, kind: 'run' as const, run, version: versions.find((version) => version.id === run.version_id) ?? null })),
+    ...versions
+      .filter((version) => version.source === 'user' && version.note === 'HTML edited by hand')
+      .map((version) => ({ key: `version-${version.id}`, at: version.created_at, kind: 'edit' as const, version })),
+  ].sort((a, b) => a.at.localeCompare(b.at));
+});
+const latest = computed(() => props.design.state.runs[props.design.state.runs.length - 1] ?? null);
+
+watch(
+  () => [thread.value.length, latest.value?.status],
+  async () => {
+    await nextTick();
+    threadBox.value?.scrollTo({ top: threadBox.value.scrollHeight });
+  },
+  { immediate: true },
+);
+
+/** OpenAI's own messages do not always end with a full stop. */
+const sentence = (text: string) => (/[.!?]$/.test(text) ? text : `${text}.`);
+
+/** The last answer's subject, while it differs from what is in the field. */
+const suggestion = computed(() => {
+  const version = props.design.state.versions.find((item) => item.id === latest.value?.version_id);
+  return version?.subject && version.subject !== content.value.subject.trim() ? version : null;
+});
+const useSuggestion = () => {
+  const { subject, preheader } = suggestion.value!;
+  content.value.subject = subject!;
+  if (!content.value.preheader.trim()) content.value.preheader = preheader ?? '';
+};
+
+/* -- Images -- */
+const attach = (item: DesignRun['images'][number]) => {
+  if (!images.value.some((image) => image.id === item.id)) images.value.push(item);
+};
+
+const addFiles = async (files: File[]) => {
+  const room = MAX_IMAGES - images.value.length - uploading.value;
+  if (files.length > room) toast.error(`Up to ${MAX_IMAGES} images at a time`);
+  for (const file of files.slice(0, Math.max(0, room))) {
+    uploading.value++;
+    uploadMedia(file).then((item) => {
+      uploading.value--;
+      if (item) attach(item);
+    });
+  }
+};
+const onFiles = (event: Event) => {
+  const input = event.target as HTMLInputElement;
+  const files = Array.from(input.files ?? []);
+  input.value = '';
+  addFiles(files);
+};
+const onPaste = (event: ClipboardEvent) => {
+  const files = imagesIn(event.clipboardData);
+  if (!files.length) return;
+  event.preventDefault();
+  addFiles(files);
+};
+const onDrop = (event: DragEvent) => {
+  dragging.value = false;
+  addFiles(imagesIn(event.dataTransfer));
+};
+const pickImage = async () => {
+  if (images.value.length >= MAX_IMAGES) {
+    toast.error(`Up to ${MAX_IMAGES} images at a time`);
+    return;
+  }
+  const item = await picker.value?.pick();
+  if (item) attach(item);
+};
+
+/* -- Asking -- */
+const start = async (text: string, mediaIds: number[]): Promise<boolean> => {
+  starting.value = true;
+  try {
+    return (await props.beforeGenerate())
+      && (await props.design.generate({ prompt: text, media_ids: mediaIds, subject: content.value.subject, preheader: content.value.preheader }));
+  } finally {
+    starting.value = false;
+  }
+};
+
+const send = async () => {
+  if (!canSend.value) return;
+  // Cleared only once it is accepted, so a refusal does not lose it.
+  if (await start(prompt.value.trim(), images.value.map((image) => image.id))) {
+    prompt.value = '';
+    images.value = [];
+  }
+};
+const again = (run: DesignRun) => start(run.prompt, run.images.map((image) => image.id));
+
+const onEnter = (event: KeyboardEvent) => {
+  // Enter also accepts a word while typing Japanese or Bangla, for example.
+  if (event.isComposing) return;
+  event.preventDefault();
+  send();
+};
+
+const takeIdea = (idea: string) => {
+  prompt.value = idea;
+  promptBox.value?.focus();
+};
+</script>

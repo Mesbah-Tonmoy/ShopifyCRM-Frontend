@@ -37,16 +37,23 @@
             <EmailContentFields
               :model-value="form"
               :errors="errors"
-              :initial-json="draft.body_json"
+              :design="design"
               :ai-available="aiAvailable"
-              :app-ids="draft.campaign.audience.apps.map((app) => app.app_id)"
+              has-campaign
+              :before-generate="async () => true"
             />
             <StepFooter :busy="busy" :saving="busyAction === 'save'" next-label="Review" @save="saveDraft" @next="step = 'review'" />
           </Card>
 
-          <aside class="flex min-w-0 flex-[1_1_22rem] flex-col gap-4 lg:sticky lg:top-0">
-            <EmailPreviewFrame :html="rendered?.html ?? ''" :subject="rendered?.subject" :sample-label="sampleLabel" :loading="renderLoading" />
-          </aside>
+          <EmailContentAside
+            :design="design"
+            :content="form"
+            :audience="draft.campaign.audience"
+            :html="renderedHtml"
+            :subject="rendered?.subject"
+            :sample-label="sampleLabel"
+            :loading="renderLoading"
+          />
         </TabsContent>
 
         <TabsContent value="review" class="flex flex-wrap items-start gap-6">
@@ -94,7 +101,7 @@
                 </div>
               </dl>
             </Card>
-            <EmailPreviewFrame :html="rendered?.html ?? ''" :subject="rendered?.subject" :sample-label="sampleLabel" :loading="renderLoading" />
+            <EmailPreviewFrame :html="renderedHtml" :subject="rendered?.subject" :sample-label="sampleLabel" :loading="renderLoading" />
           </aside>
         </TabsContent>
       </Tabs>
@@ -116,14 +123,16 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import AppAlert from '@/components/common/AppAlert.vue';
 import PageHeader from '@/components/common/PageHeader.vue';
 import StatusBadge from '@/components/common/StatusBadge.vue';
+import EmailContentAside from '@/components/campaigns/EmailContentAside.vue';
 import EmailContentFields from '@/components/campaigns/EmailContentFields.vue';
 import EmailPreviewFrame from '@/components/campaigns/EmailPreviewFrame.vue';
 import SendTestCard from '@/components/campaigns/SendTestCard.vue';
 import SentEmailDialog from '@/components/campaigns/SentEmailDialog.vue';
 import StepFooter from '@/components/campaigns/StepFooter.vue';
 import { emptyAudience, plural } from '@/components/campaigns/campaignMeta';
-import { contentPayload, emptyContent, isEmptyBody, parseEmails, toContentForm } from '@/components/campaigns/emailContent';
+import { contentPayload, contentSnapshot, emptyContent, missingBody, parseEmails, toContentForm, withDesignSaved } from '@/components/campaigns/emailContent';
 import type { ApiError } from '@/config/api';
+import { useEmailDesign } from '@/composables/useEmailDesign';
 import { useEmailPreview } from '@/composables/useEmailPreview';
 import { useLeaveGuard } from '@/composables/useLeaveGuard';
 import { campaignService, type NewInstallsDraft } from '@/services/campaignService';
@@ -157,24 +166,35 @@ const errors = reactive<Record<string, string>>({});
 const step = ref<string>('content');
 const viewing = ref<number | null>(null);
 const testEmails = ref(authStore.user?.email ?? '');
-const aiAvailable = ref(false);
+const aiAvailable = ref<boolean | undefined>();
 
 const busyAction = ref<'save' | 'test' | 'send' | 'discard' | null>(null);
 const busy = computed(() => busyAction.value !== null);
 const leaving = ref(false);
 
-const { rendered, loading: renderLoading, sampleLabel } = useEmailPreview(() => ({
+const { rendered, html: renderedHtml, loading: renderLoading, sampleLabel } = useEmailPreview(() => ({
   ...form,
   audience: draft.value?.campaign.audience ?? emptyAudience(),
 }));
 
-const snapshot = () => JSON.stringify({ ...form, body_json: null });
+const snapshot = () => contentSnapshot(form);
 const saved = ref(snapshot());
 const dirty = computed(() => snapshot() !== saved.value);
 /** The server compares with the original; a change typed just now counts too. */
-const edited = computed(() => dirty.value || !!draft.value?.edited);
+const edited = computed(() => dirty.value || designed.value || !!draft.value?.edited);
 
-const missing = computed(() => [!form.subject.trim() && 'a subject', isEmptyBody(form.body_html) && 'a body'].filter(Boolean) as string[]);
+/** A design is saved at every step, without the form. */
+const designed = ref(false);
+const design = useEmailDesign({
+  sendId,
+  form,
+  onSaved: () => {
+    designed.value = true;
+    saved.value = withDesignSaved(saved.value);
+  },
+});
+
+const missing = computed(() => [!form.subject.trim() && 'a subject', missingBody(form)].filter(Boolean) as string[]);
 
 const summary = computed(() => [
   { label: 'Subject', value: form.subject.trim(), empty: 'Not set' },
@@ -208,6 +228,7 @@ const save = async (): Promise<boolean> => {
     // Not body_json: the editor holds the newer document.
     draft.value = { ...data, body_json: draft.value!.body_json };
     saved.value = snapshot();
+    designed.value = false;
     return true;
   } catch (error) {
     for (const [key, messages] of Object.entries((error as ApiError).errors ?? {})) errors[key] = messages[0] ?? '';
@@ -285,12 +306,13 @@ const discard = async () => {
 };
 
 onMounted(async () => {
-  campaignService.audienceOptions().then(({ data }) => (aiAvailable.value = data.ai_available)).catch(() => {});
+  campaignService.audienceOptions().then(({ data }) => (aiAvailable.value = data.ai_available)).catch(() => (aiAvailable.value = false));
   try {
     const { data } = await campaignService.newInstallsDraft(campaignId, sendId);
     Object.assign(form, toContentForm(data));
     saved.value = snapshot();
     draft.value = data;
+    design.open(campaignId);
   } catch (error) {
     // Sent or discarded meanwhile, or never there.
     toast.error('Could not open the email', { description: errorMessage(error, 'It may have been sent or discarded.') });

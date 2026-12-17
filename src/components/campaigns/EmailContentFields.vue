@@ -24,32 +24,37 @@
     </Field>
 
     <Field :data-invalid="!!errors.body_html || undefined">
-      <div class="flex flex-wrap items-center gap-2">
-        <FieldLabel>Body</FieldLabel>
-        <span class="flex-1" />
-        <Button v-if="aiAvailable" variant="ghost" size="sm" @click="aiOpen = true">
-          <Sparkles />
-          Write with AI
-        </Button>
-        <VariablePicker @pick="(text) => bodyEditor?.insertText(text)" />
-      </div>
-      <RichTextEditor
-        ref="bodyEditor"
-        v-model="content.body_html"
-        :json="initialJson"
-        placeholder="Write the email. Variables like {{store_name}} are filled in for each store."
-        aria-label="Body"
-        :invalid="!!errors.body_html"
-        :upload-image="campaignService.uploadBodyImage"
-        @update:json="(json) => (content.body_json = json)"
-      />
-      <FieldDescription>An unsubscribe link and the footer are added to every email automatically.</FieldDescription>
-      <AiDraftDialog
-        v-model:open="aiOpen"
-        :app-ids="appIds"
-        :replaces="!!content.subject.trim() || !!content.preheader.trim() || !isEmptyBody(content.body_html)"
-        @apply="applyAiDraft"
-      />
+      <Tabs v-model="content.content_mode" class="gap-3">
+        <div class="flex flex-wrap items-center gap-3">
+          <FieldLabel>Body</FieldLabel>
+          <span class="flex-1" />
+          <TabsList aria-label="How to write the body">
+            <TabsTrigger value="editor"><PencilLine />Manual editor</TabsTrigger>
+            <TabsTrigger value="template"><Sparkles />AI template</TabsTrigger>
+          </TabsList>
+        </div>
+
+        <TabsContent value="editor" class="flex flex-col gap-3">
+          <RichTextEditor
+            ref="bodyEditor"
+            v-model="content.body_html"
+            :json="content.body_json"
+            placeholder="Write the email. Variables like {{store_name}} are filled in for each store."
+            aria-label="Body"
+            :invalid="!!errors.body_html"
+            :pick-image="pickImage"
+            @update:json="(json) => (content.body_json = json)"
+          >
+            <template #toolbar-end><VariablePicker @pick="(text) => bodyEditor?.insertText(text)" /></template>
+          </RichTextEditor>
+          <FieldDescription>An unsubscribe link and the footer are added to every email automatically.</FieldDescription>
+          <MediaPickerDialog ref="picker" />
+        </TabsContent>
+
+        <TabsContent value="template">
+          <AiTemplatePanel v-model="content" :design="design" :ai-available="aiAvailable" :has-campaign="hasCampaign" :before-generate="beforeGenerate" />
+        </TabsContent>
+      </Tabs>
       <FieldError v-if="errors.body_html">{{ errors.body_html }}</FieldError>
     </Field>
 
@@ -74,35 +79,44 @@
 
 <script setup lang="ts">
 import { ref } from 'vue';
-import { Sparkles } from '@lucide/vue';
-import { Button } from '@/components/ui/button';
+import { PencilLine, Sparkles } from '@lucide/vue';
 import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel, FieldLegend, FieldSet } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import RichTextEditor from '@/components/common/RichTextEditor.vue';
-import { campaignService, type AiDraft } from '@/services/campaignService';
-import { toast } from '@/utils/toast';
-import AiDraftDialog from './AiDraftDialog.vue';
+import type { EmailDesign } from '@/composables/useEmailDesign';
+import { altOf } from '@/composables/useMediaLibrary';
+import AiTemplatePanel from './AiTemplatePanel.vue';
+import MediaPickerDialog from './MediaPickerDialog.vue';
 import VariablePicker from './VariablePicker.vue';
-import { isEmptyBody, type EmailContentForm } from './emailContent';
+import type { EmailContentForm } from './emailContent';
 
 /**
  * Everything that makes up an email: subject, preview text, body and sender.
- * Used for a campaign and for an email edited for new installs. The default
- * slot puts fields of the page's own on top.
+ * The body is written in the manual editor or designed with AI; each keeps its
+ * own content, and the tab that is open is what is sent. Used for a campaign
+ * and for an email edited for new installs. The default slot puts fields of
+ * the page's own on top.
  */
 defineProps<{
   errors: Record<string, string>;
-  /** The saved document the body opens with. */
-  initialJson: Record<string, unknown> | null;
+  design: EmailDesign;
+  /** Undefined until it is known. */
   aiAvailable?: boolean;
-  /** The audience's apps, for Write with AI. */
-  appIds: number[];
+  /** False for a new campaign that was not saved yet. */
+  hasCampaign: boolean;
+  beforeGenerate: () => Promise<boolean>;
 }>();
 /** The page's reactive form, changed in place. */
 const content = defineModel<EmailContentForm>({ required: true });
 
 const bodyEditor = ref<InstanceType<typeof RichTextEditor> | null>(null);
-const aiOpen = ref(false);
+const picker = ref<InstanceType<typeof MediaPickerDialog> | null>(null);
+
+const pickImage = async () => {
+  const item = await picker.value?.pick();
+  return item ? { src: item.url, alt: altOf(item) } : null;
+};
 
 /** Insert at the cursor of a plain text field. */
 const insertInto = (field: 'subject' | 'preheader', text: string) => {
@@ -114,23 +128,6 @@ const insertInto = (field: 'subject' | 'preheader', text: string) => {
   requestAnimationFrame(() => {
     input?.focus();
     input?.setSelectionRange(start + text.length, start + text.length);
-  });
-};
-
-const applyAiDraft = (draft: AiDraft) => {
-  const form = content.value;
-  const before = { subject: form.subject, preheader: form.preheader, body_html: form.body_html, body_json: form.body_json };
-  form.subject = draft.subject;
-  form.preheader = draft.preheader;
-  form.body_html = draft.body_html;
-  // The editor's saved document no longer matches; reopen from the HTML.
-  form.body_json = null;
-  toast.success('Draft written', {
-    description: 'Check it over, especially links and facts, before sending.',
-    action: {
-      label: 'Undo',
-      onClick: () => Object.assign(form, before),
-    },
   });
 };
 </script>

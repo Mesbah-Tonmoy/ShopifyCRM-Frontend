@@ -164,6 +164,10 @@ class ApiService {
     return this.handleResponse<T>(await this.send('PUT', endpoint, { body }));
   }
 
+  async patch<T>(endpoint: string, body: unknown): Promise<ApiResponse<T>> {
+    return this.handleResponse<T>(await this.send('PATCH', endpoint, { body }));
+  }
+
   /**
    * `body` is optional because most deletes address the resource in the path.
    * Some need a payload instead - deleting a store's SES tenants is keyed by

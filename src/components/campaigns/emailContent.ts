@@ -1,4 +1,4 @@
-import type { EmailContent } from '@/services/campaignService';
+import type { CampaignAudience, ContentMode, EmailContent } from '@/services/campaignService';
 
 /** An email while it is being written: text fields are never null. */
 export interface EmailContentForm {
@@ -6,19 +6,37 @@ export interface EmailContentForm {
   preheader: string;
   from_name: string;
   reply_to: string;
+  /** Which of the two below is sent. */
+  content_mode: ContentMode;
   body_html: string;
   body_json: Record<string, unknown> | null;
+  /** The design in use. Saved through its versions, not with the form. */
+  template_html: string;
 }
 
-export const emptyContent = (): EmailContentForm => ({ subject: '', preheader: '', from_name: '', reply_to: '', body_html: '', body_json: null });
+/** What a preview is made from. */
+export type EmailPreviewSource = Pick<EmailContentForm, 'subject' | 'preheader' | 'content_mode' | 'body_html' | 'template_html'> & { audience: CampaignAudience };
 
-export const toContentForm = (data: Partial<EmailContent>): EmailContentForm => ({
+export const emptyContent = (): EmailContentForm => ({
+  subject: '',
+  preheader: '',
+  from_name: '',
+  reply_to: '',
+  content_mode: 'editor',
+  body_html: '',
+  body_json: null,
+  template_html: '',
+});
+
+export const toContentForm = (data: Partial<EmailContent> & { template_html?: string | null }): EmailContentForm => ({
   subject: data.subject ?? '',
   preheader: data.preheader ?? '',
   from_name: data.from_name ?? '',
   reply_to: data.reply_to ?? '',
+  content_mode: data.content_mode ?? 'editor',
   body_html: data.body_html ?? '',
   body_json: data.body_json ?? null,
+  template_html: data.template_html ?? '',
 });
 
 export const contentPayload = (form: EmailContentForm): EmailContent => ({
@@ -26,12 +44,26 @@ export const contentPayload = (form: EmailContentForm): EmailContent => ({
   preheader: form.preheader.trim() || null,
   from_name: form.from_name.trim() || null,
   reply_to: form.reply_to.trim() || null,
+  content_mode: form.content_mode,
   body_html: form.body_html || null,
   body_json: form.body_json,
 });
 
+/** The form as text, to tell whether something is unsaved. */
+export const contentSnapshot = (form: EmailContentForm): string => JSON.stringify({ ...form, body_json: null, template_html: null });
+
+/** A snapshot of which the server has since been told that the design is sent. */
+export const withDesignSaved = (snapshot: string): string => JSON.stringify({ ...JSON.parse(snapshot), content_mode: 'template' });
+
+/** The HTML that is sent. */
+export const sentHtml = (form: Pick<EmailContentForm, 'content_mode' | 'body_html' | 'template_html'>) =>
+  form.content_mode === 'template' ? form.template_html : form.body_html;
+
 /** No text and no image. */
-export const isEmptyBody = (html: string) => !html.replace(/<(?!img)[^>]*>/g, '').trim();
+export const isEmptyBody = (html: string) => !html.replace(/<style[\s\S]*?<\/style>/gi, '').replace(/<(?!img)[^>]*>/g, '').trim();
+
+/** What to add before it can be sent; null when there is something. */
+export const missingBody = (form: EmailContentForm) => (isEmptyBody(sentHtml(form)) ? (form.content_mode === 'template' ? 'a design' : 'a body') : null);
 
 /** Addresses typed into one field, separated by commas, spaces or lines. */
 export const parseEmails = (text: string) => text.split(/[\s,;]+/).map((email) => email.trim()).filter(Boolean);

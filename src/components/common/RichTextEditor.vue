@@ -25,6 +25,8 @@
           <component :is="tool.icon" v-else />
         </Button>
       </template>
+      <span class="flex-1" />
+      <slot name="toolbar-end" />
     </div>
 
     <EditorContent :editor="editor" class="rich-text-editor" />
@@ -103,8 +105,10 @@ const props = withDefaults(
     invalid?: boolean;
     /** Uploads an image and resolves to its public URL. Without it, no image button. */
     uploadImage?: (file: File) => Promise<string>;
+    /** In place of uploadImage: lets the user choose one. Null when they do not. */
+    pickImage?: () => Promise<{ src: string; alt: string } | null>;
   }>(),
-  { json: null, placeholder: 'Start writing…', ariaLabel: 'Body', invalid: false, uploadImage: undefined },
+  { json: null, placeholder: 'Start writing…', ariaLabel: 'Body', invalid: false, uploadImage: undefined, pickImage: undefined },
 );
 
 const emit = defineEmits<{
@@ -187,6 +191,15 @@ const removeLink = () => {
 const fileInput = ref<HTMLInputElement | null>(null);
 const uploading = ref(false);
 
+const addImage = async () => {
+  if (!props.pickImage) {
+    fileInput.value?.click();
+    return;
+  }
+  const image = await props.pickImage();
+  if (image) editor.value?.chain().focus().setImage(image).run();
+};
+
 const onImagePicked = async (event: Event) => {
   const input = event.target as HTMLInputElement;
   const file = input.files?.[0];
@@ -240,8 +253,8 @@ const toolbar: Tool[][] = [
   ],
   [
     { label: 'Link', icon: Link, run: openLinkDialog, active: isActive('link') },
-    ...(props.uploadImage
-      ? [{ label: 'Image', icon: ImagePlus, run: () => fileInput.value?.click(), busy: () => uploading.value, disabled: () => uploading.value }]
+    ...(props.uploadImage || props.pickImage
+      ? [{ label: 'Image', icon: ImagePlus, run: addImage, busy: () => uploading.value, disabled: () => uploading.value }]
       : []),
     { label: 'Divider', icon: Minus, run: () => chain().setHorizontalRule().run() },
   ],

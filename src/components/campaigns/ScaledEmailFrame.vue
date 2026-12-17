@@ -1,12 +1,16 @@
 <template>
   <div ref="box" class="flex justify-center overflow-hidden bg-muted/40" :style="{ height: `${height}px` }">
     <div :style="{ width: `${frameWidth * scale}px`, height: `${height}px` }" class="shrink-0">
-      <!-- Sandboxed: nothing in the email can run here, as in an inbox. -->
+      <!--
+        Sandboxed: nothing in the email can run here, as in an inbox. With
+        clickable images this page may look inside, still without any script.
+      -->
       <iframe
         :srcdoc="html"
-        sandbox=""
+        :sandbox="clickableImages ? 'allow-same-origin' : ''"
         title="Email preview"
         class="block origin-top-left border-0 bg-white"
+        @load="onLoad"
         :style="{ width: `${frameWidth}px`, height: `${height / scale}px`, transform: `scale(${scale})` }"
       />
     </div>
@@ -26,7 +30,10 @@ const props = defineProps<{
   mode: 'desktop' | 'mobile';
   /** Visible height, in pixels. */
   height: number;
+  /** Emit `image` with its position in the email when one is clicked. */
+  clickableImages?: boolean;
 }>();
+const emit = defineEmits<{ image: [index: number] }>();
 
 // Desktop: wider than the 600px email, so its margins show as in an inbox.
 const WIDTHS = { desktop: 720, mobile: 375 } as const;
@@ -35,6 +42,20 @@ const box = ref<HTMLElement | null>(null);
 const available = ref(0);
 const frameWidth = computed(() => WIDTHS[props.mode]);
 const scale = computed(() => (available.value ? Math.min(1, available.value / frameWidth.value) : 1));
+
+const onLoad = (event: Event) => {
+  const page = props.clickableImages ? (event.target as HTMLIFrameElement).contentDocument : null;
+  if (!page) return;
+  const style = page.createElement('style');
+  style.textContent = 'img { cursor: pointer } img:hover { outline: 2px solid #2563eb; outline-offset: -2px }';
+  page.head.append(style);
+  page.addEventListener('click', (click) => {
+    // Links would open inside the frame.
+    click.preventDefault();
+    const image = (click.target as Element | null)?.closest('img');
+    if (image) emit('image', Array.from(page.images).indexOf(image));
+  });
+};
 
 let observer: ResizeObserver | undefined;
 onMounted(() => {

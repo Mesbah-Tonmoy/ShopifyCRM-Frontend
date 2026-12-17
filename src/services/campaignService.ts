@@ -44,12 +44,16 @@ export interface UserRef {
   name: string;
 }
 
-/** The parts of an email that can be written. */
+export type ContentMode = 'editor' | 'template';
+
+/** The parts of an email that can be written. (A design is saved through its versions.) */
 export interface EmailContent {
   subject: string | null;
   preheader: string | null;
   from_name: string | null;
   reply_to: string | null;
+  /** Which is sent: what is written in the manual editor, or the design. */
+  content_mode: ContentMode;
   body_html: string | null;
   body_json: Record<string, unknown> | null;
 }
@@ -116,6 +120,8 @@ export interface CampaignNewInstalls {
 
 /** The email of a send to new installs while it is edited. */
 export interface NewInstallsDraft extends EmailContent {
+  template_html: string | null;
+  template_version_id: number | null;
   id: number;
   campaign: { id: number; name: string; audience: CampaignAudience };
   first_version_id: number;
@@ -192,6 +198,9 @@ export interface Campaign {
   preheader?: string | null;
   from_name?: string | null;
   reply_to?: string | null;
+  content_mode?: ContentMode;
+  template_html?: string | null;
+  template_version_id?: number | null;
   body_html?: string | null;
   body_json?: Record<string, unknown> | null;
   audience?: CampaignAudience;
@@ -231,19 +240,67 @@ export interface AudienceOptions {
   apps: { id: number; app_name: string; plans: string[] }[];
   plan_statuses: string[];
   shopify_plans: string[];
-  /** OpenAI is set up, so "Write with AI" is offered. */
+  /** OpenAI is set up, so designs can be made with AI. */
   ai_available: boolean;
 }
 
-/** What "Write with AI" returns; nothing is saved until the user saves. */
-export interface AiDraft {
-  subject: string;
-  preheader: string;
-  body_html: string;
+/** An image of the media library. */
+export interface MediaItem {
+  id: number;
+  /** Absolute, as emails need it. */
+  url: string;
+  filename: string;
+  mime: string;
+  width: number;
+  height: number;
+  /** Bytes. */
+  size: number;
+  alt: string | null;
+  hidden: boolean;
+  uploaded_by: UserRef | null;
+  created_at: string;
+  used_in: { id: number; name: string; sent: boolean }[];
 }
 
-/** One message in a Write with AI conversation. */
-export type AiTurn = { role: 'user'; text: string; image: File | null } | { role: 'assistant'; draft: AiDraft };
+export interface MediaFilters {
+  search?: string;
+  usage?: 'used' | 'unused' | null;
+  page?: number;
+  per_page?: number;
+}
+
+/** One step in the history of a design. */
+export interface DesignVersion {
+  id: number;
+  number: number;
+  source: 'ai' | 'user';
+  note: string | null;
+  /** Suggested by the AI. */
+  subject: string | null;
+  preheader: string | null;
+  created_at: string;
+}
+
+/** One request to the AI, and what came of it. */
+export interface DesignRun {
+  id: number;
+  status: 'queued' | 'running' | 'completed' | 'failed' | 'cancelled';
+  prompt: string;
+  images: Pick<MediaItem, 'id' | 'url' | 'filename' | 'alt'>[];
+  message: string | null;
+  version_id: number | null;
+  error: string | null;
+  created_by: string | null;
+  created_at: string;
+}
+
+/** An email's design: the HTML in use, its versions (newest first) and the conversation (oldest first). */
+export interface Design {
+  html: string | null;
+  version_id: number | null;
+  versions: DesignVersion[];
+  runs: DesignRun[];
+}
 
 export interface AudienceSample {
   installation_id: number;
@@ -272,6 +329,8 @@ export interface RenderedEmail {
   html: string;
   text: string;
   sample: { installation_id: number; store_name: string; email: string } | null;
+  /** What saving this HTML leaves out, e.g. "<script>". Only in the preview of a design. */
+  removed?: string[];
 }
 
 export interface CampaignRecipient {
@@ -452,7 +511,9 @@ export const campaignService = {
   preview(data: {
     subject: string | null;
     preheader: string | null;
-    body_html: string | null;
+    content_mode: ContentMode;
+    body_html?: string | null;
+    template_html?: string | null;
     audience: CampaignAudience;
   }): Promise<ApiResponse<RenderedEmail>> {
     return apiService.post<RenderedEmail>('/campaigns/preview', data);
@@ -594,35 +655,52 @@ export const campaignService = {
     return apiService.download(`/campaigns/${id}/link-activity/export${toQuery({ ...filters, timezone }, { skipEmpty: true })}`, 'link_activity.csv');
   },
 
-  /**
-   * A first draft, or - with `history`, the conversation so far - a revision
-   * of its last draft. Nothing is kept server-side, so the whole conversation
-   * (screenshots included) is sent each time.
-   */
-  aiDraft(input: { prompt: string; image: File | null; appIds: number[]; history?: AiTurn[] }): Promise<ApiResponse<AiDraft>> {
-    const form = new FormData();
-    form.append('prompt', input.prompt);
-    if (input.image) form.append('image', input.image);
-    input.appIds.forEach((id) => form.append('app_ids[]', String(id)));
-    (input.history ?? []).forEach((turn, i) => {
-      form.append(`history[${i}][role]`, turn.role);
-      if (turn.role === 'user') {
-        form.append(`history[${i}][text]`, turn.text);
-        if (turn.image) form.append(`history[${i}][image]`, turn.image);
-      } else {
-        form.append(`history[${i}][subject]`, turn.draft.subject);
-        form.append(`history[${i}][preheader]`, turn.draft.preheader);
-        form.append(`history[${i}][body_html]`, turn.draft.body_html);
-      }
-    });
-    return apiService.postForm<AiDraft>('/campaigns/ai-draft', form);
+  /* -- Designs (AI template). `sendId`: the email edited for new installs -- */
+
+  design(id: number, sendId: number | null): Promise<ApiResponse<Design>> {
+    return apiService.get<Design>(`/campaigns/${id}/template${toQuery({ send_id: sendId }, { skipEmpty: true })}`);
   },
 
-  /** An image placed inside the body by the editor; returns its public URL. */
-  async uploadBodyImage(file: File): Promise<string> {
+  /** Ask the AI. It is done in the background: follow the run. */
+  generateDesign(
+    id: number,
+    sendId: number | null,
+    input: { prompt: string; media_ids: number[]; subject: string; preheader: string },
+  ): Promise<ApiResponse<Design>> {
+    return apiService.post<Design>(`/campaigns/${id}/ai-runs`, { ...input, send_id: sendId });
+  },
+
+  stopDesign(id: number, runId: number): Promise<ApiResponse<Design>> {
+    return apiService.post<Design>(`/campaigns/${id}/ai-runs/${runId}/stop`);
+  },
+
+  /** Save HTML as a new version, and use it. */
+  saveDesignVersion(id: number, sendId: number | null, html: string, note?: string): Promise<ApiResponse<Design>> {
+    return apiService.post<Design>(`/campaigns/${id}/template-versions`, { html, note, send_id: sendId });
+  },
+
+  useDesignVersion(id: number, sendId: number | null, versionId: number): Promise<ApiResponse<Design>> {
+    return apiService.post<Design>(`/campaigns/${id}/template-versions/${versionId}/use`, { send_id: sendId });
+  },
+
+  /* -- Media library -- */
+
+  media(filters: MediaFilters = {}): Promise<ApiResponse<PaginatedResponse<MediaItem>>> {
+    return apiService.get<PaginatedResponse<MediaItem>>(`/campaigns/media${toQuery(filters, { skipEmpty: true })}`);
+  },
+
+  uploadMedia(file: File): Promise<ApiResponse<MediaItem>> {
     const form = new FormData();
     form.append('image', file);
-    const { data } = await apiService.postForm<{ url: string }>('/campaigns/body-images', form);
-    return data.url;
+    return apiService.postForm<MediaItem>('/campaigns/media', form);
+  },
+
+  updateMedia(id: number, data: { alt?: string | null; hidden?: boolean }): Promise<ApiResponse<MediaItem>> {
+    return apiService.patch<MediaItem>(`/campaigns/media/${id}`, data);
+  },
+
+  /** `evenIfSent`: sent emails that show it will have a broken image. */
+  deleteMedia(id: number, evenIfSent = false): Promise<ApiResponse<null>> {
+    return apiService.delete<null>(`/campaigns/media/${id}`, { even_if_sent: evenIfSent });
   },
 };

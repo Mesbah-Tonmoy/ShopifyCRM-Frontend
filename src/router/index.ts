@@ -190,6 +190,12 @@ const routes = [
         meta: { permission: 'campaigns.manage' }
       },
       {
+        path: 'campaigns/media',
+        name: 'media-library',
+        component: () => import('@/views/campaigns/MediaLibraryPage.vue'),
+        meta: { permission: 'campaigns.view' }
+      },
+      {
         path: 'campaigns/suppressions',
         name: 'campaign-suppressions',
         component: () => import('@/views/campaigns/SuppressionsPage.vue'),

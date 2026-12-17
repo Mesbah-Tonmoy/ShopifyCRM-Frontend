@@ -27,9 +27,10 @@
           <EmailContentFields
             :model-value="form"
             :errors="errors"
-            :initial-json="initialJson"
+            :design="design"
             :ai-available="audienceOptions?.ai_available"
-            :app-ids="form.audience.apps.map((app) => app.app_id)"
+            :has-campaign="!isNew"
+            :before-generate="saveNew"
           >
             <Field :data-invalid="!!errors.name || undefined">
               <FieldLabel for="campaign-name">Campaign name</FieldLabel>
@@ -43,9 +44,15 @@
           <StepFooter :busy="busy" :saving="busyAction === 'save'" next-label="Audience" @save="saveDraft" @next="step = 'audience'" />
         </Card>
 
-        <aside class="flex min-w-0 flex-[1_1_22rem] flex-col gap-4 lg:sticky lg:top-0">
-          <EmailPreviewFrame :html="rendered?.html ?? ''" :subject="rendered?.subject" :sample-label="sampleLabel" :loading="renderLoading" />
-        </aside>
+        <EmailContentAside
+          :design="design"
+          :content="form"
+          :audience="form.audience"
+          :html="renderedHtml"
+          :subject="rendered?.subject"
+          :sample-label="sampleLabel"
+          :loading="renderLoading"
+        />
       </TabsContent>
 
       <!-- 2. Audience -->
@@ -65,7 +72,7 @@
         <div class="flex min-w-0 flex-[999_1_32rem] flex-col gap-6">
           <SendOptions v-model="form.timing" :audience="form.audience" />
 
-          <TrackingSettings v-if="form.tracking" v-model="form.tracking" :campaign-name="form.name" :body-html="form.body_html" />
+          <TrackingSettings v-if="form.tracking" v-model="form.tracking" :campaign-name="form.name" :body-html="sentHtml(form)" />
 
           <NewInstallsCard v-model="form.new_installs" :audience="form.audience" :error="errors.new_installs" />
 
@@ -117,7 +124,7 @@
             </dl>
           </Card>
           <AudienceFunnel :preview="funnel" :loading="funnelLoading" :failed="funnelFailed" />
-          <EmailPreviewFrame :html="rendered?.html ?? ''" :subject="rendered?.subject" :sample-label="sampleLabel" :loading="renderLoading" />
+          <EmailPreviewFrame :html="renderedHtml" :subject="rendered?.subject" :sample-label="sampleLabel" :loading="renderLoading" />
         </aside>
       </TabsContent>
     </Tabs>
@@ -140,6 +147,7 @@ import PageHeader from '@/components/common/PageHeader.vue';
 import AudienceBuilder from '@/components/campaigns/AudienceBuilder.vue';
 import AudienceFunnel from '@/components/campaigns/AudienceFunnel.vue';
 import CampaignStatusBadge from '@/components/campaigns/CampaignStatusBadge.vue';
+import EmailContentAside from '@/components/campaigns/EmailContentAside.vue';
 import EmailContentFields from '@/components/campaigns/EmailContentFields.vue';
 import EmailPreviewFrame from '@/components/campaigns/EmailPreviewFrame.vue';
 import NewInstallsCard from '@/components/campaigns/NewInstallsCard.vue';
@@ -148,7 +156,7 @@ import SendTestCard from '@/components/campaigns/SendTestCard.vue';
 import StepFooter from '@/components/campaigns/StepFooter.vue';
 import TrackingSettings from '@/components/campaigns/TrackingSettings.vue';
 import { emptyAudience, plural } from '@/components/campaigns/campaignMeta';
-import { contentPayload, emptyContent, isEmptyBody, parseEmails, toContentForm } from '@/components/campaigns/emailContent';
+import { contentPayload, contentSnapshot, emptyContent, missingBody, parseEmails, sentHtml, toContentForm, withDesignSaved } from '@/components/campaigns/emailContent';
 import { afterInstalling, newInstallsIncomplete, newInstallsProblem, untilText } from '@/components/campaigns/newInstalls';
 import { goesOutText, sendNowTiming, timingProblem } from '@/components/campaigns/sendTiming';
 import {
@@ -163,6 +171,7 @@ import {
   type NewInstallSettings,
 } from '@/services/campaignService';
 import type { ApiError } from '@/config/api';
+import { useEmailDesign } from '@/composables/useEmailDesign';
 import { useEmailPreview } from '@/composables/useEmailPreview';
 import { useLeaveGuard } from '@/composables/useLeaveGuard';
 import { useAuthStore } from '@/stores/auth';
@@ -192,7 +201,6 @@ const busyAction = ref<'save' | 'test' | 'send' | 'schedule' | null>(null);
 const busy = computed(() => busyAction.value !== null);
 const leaving = ref(false);
 
-const initialJson = ref<Record<string, unknown> | null>(null);
 const audienceOptions = ref<AudienceOptions | null>(null);
 
 const form = reactive({
@@ -210,13 +218,13 @@ const errors = reactive<Record<string, string>>({});
 const testEmails = ref(authStore.user?.email ?? '');
 
 /* -- Derived -- */
-const bodyIsEmpty = computed(() => isEmptyBody(form.body_html));
 // A test needs only something to show; without apps it renders for a sample store.
-const hasContent = computed(() => !!form.subject.trim() && !bodyIsEmpty.value);
+const hasContent = computed(() => !!form.subject.trim() && !missingBody(form));
 const missing = computed(() => {
   const list: string[] = [];
   if (!form.subject.trim()) list.push('a subject');
-  if (bodyIsEmpty.value) list.push('a body');
+  const body = missingBody(form);
+  if (body) list.push(body);
   if (form.audience.apps.length === 0) list.push('at least one app');
   return list;
 });
@@ -250,6 +258,11 @@ const summary = computed(() => [
   { label: 'From name', value: form.from_name.trim(), empty: "The email provider's" },
   { label: 'Reply-to', value: form.reply_to.trim(), empty: "The email provider's" },
   { label: 'Audience', value: audienceText.value, empty: 'No apps picked' },
+  {
+    label: 'Content',
+    value: form.content_mode === 'editor' ? 'Manual editor' : design.current ? `AI template, version ${design.current.number}` : '',
+    empty: 'AI template, not made yet',
+  },
   {
     label: 'Goes out',
     value: form.timing.send_mode === 'now' ? 'Right away' : timingProblem(form.timing) ? '' : goesOutText(form.timing),
@@ -337,13 +350,13 @@ const refreshFunnel = () => {
 };
 
 /* -- Rendered preview (server-side, exactly as sent) -- */
-const { rendered, loading: renderLoading, sampleLabel, refresh: refreshRender } = useEmailPreview(() => form);
+const { rendered, html: renderedHtml, loading: renderLoading, sampleLabel, refresh: refreshRender } = useEmailPreview(() => form);
 
 watch(() => JSON.stringify(form.audience), refreshFunnel);
 onBeforeUnmount(() => window.clearTimeout(funnelTimer));
 
 /* -- Dirty tracking -- */
-const snapshot = () => JSON.stringify({ ...form, body_json: null });
+const snapshot = () => contentSnapshot(form);
 const saved = ref(snapshot());
 const dirty = computed(() => snapshot() !== saved.value);
 
@@ -351,6 +364,20 @@ useLeaveGuard(dirty, {
   description: 'Your changes to this campaign will be lost.',
   skip: () => busyAction.value !== null || leaving.value,
 });
+
+/* -- The design (AI template), saved on its own at every step -- */
+const design = useEmailDesign({ sendId: null, form, onSaved: () => (saved.value = withDesignSaved(saved.value)) });
+
+/** The first design needs a campaign to belong to. */
+const saveNew = async (): Promise<boolean> => {
+  if (!isNew.value) return true;
+  form.name = form.name.trim() || 'Untitled campaign';
+  let done = false;
+  await run('save', async () => {
+    done = await save();
+  });
+  return done;
+};
 
 /* -- Saving -- */
 const payload = (): CampaignInput => ({
@@ -400,7 +427,10 @@ const save = async (): Promise<boolean> => {
     clearErrors();
     id.value = response.data.id;
     saved.value = snapshot();
-    if (creating) await router.replace({ name: 'campaign-edit', params: { id: id.value } });
+    if (creating) {
+      await router.replace({ name: 'campaign-edit', params: { id: id.value } });
+      await design.open(id.value);
+    }
     return true;
   } catch (error) {
     showErrors(error);
@@ -564,7 +594,6 @@ const timezoneQuestion = async (): Promise<{ title: string; description: string 
 
 /* -- Loading -- */
 const fill = (data: Campaign) => {
-  initialJson.value = data.body_json ?? null;
   form.name = data.name;
   Object.assign(form, toContentForm(data));
   form.new_installs = data.new_installs;
@@ -604,6 +633,7 @@ onMounted(async () => {
         return;
       }
       fill(data);
+      design.open(data.id);
     } catch (error) {
       toast.error('Could not load the campaign', { description: errorMessage(error, 'It may have been deleted.') });
       leaving.value = true;
