@@ -199,7 +199,21 @@ export interface RecipientFilters {
   per_page?: number;
 }
 
+/** Shared by every campaign. */
+export interface CampaignSettings {
+  /** Printed in every footer; null when none is set. */
+  postal_address: string | null;
+}
+
 export const campaignService = {
+  settings(): Promise<ApiResponse<CampaignSettings>> {
+    return apiService.get<CampaignSettings>('/campaigns/settings');
+  },
+
+  updateSettings(data: CampaignSettings): Promise<ApiResponse<CampaignSettings>> {
+    return apiService.put<CampaignSettings>('/campaigns/settings', data);
+  },
+
   list(filters?: CampaignFilters): Promise<ApiResponse<PaginatedResponse<Campaign>>> {
     return apiService.get<PaginatedResponse<Campaign>>(`/campaigns${toQuery(filters, { skipEmpty: true })}`);
   },

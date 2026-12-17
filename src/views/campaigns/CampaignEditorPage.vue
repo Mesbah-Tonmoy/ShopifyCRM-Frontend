@@ -130,6 +130,17 @@
                 <dt class="text-muted-foreground">{{ row.label }}</dt>
                 <dd :class="cn('min-w-0 break-words', !row.value && 'text-muted-foreground')">{{ row.value || row.empty }}</dd>
               </template>
+              <template v-if="settings">
+                <dt class="text-muted-foreground">Postal address</dt>
+                <dd class="flex min-w-0 flex-wrap items-baseline gap-x-3 gap-y-1">
+                  <span :class="cn('min-w-0 break-words', !settings.postal_address && 'text-destructive')">
+                    {{ settings.postal_address || 'Missing. Anti-spam laws require one in the footer.' }}
+                  </span>
+                  <Button v-if="canSend" variant="link" size="sm" class="h-auto p-0" @click="editPostalAddress">
+                    {{ settings.postal_address ? 'Change' : 'Add address' }}
+                  </Button>
+                </dd>
+              </template>
             </dl>
           </Card>
 
@@ -218,6 +229,7 @@ import {
   type Campaign,
   type CampaignAudience,
   type CampaignInput,
+  type CampaignSettings,
   type RenderedEmail,
 } from '@/services/campaignService';
 import type { ApiError } from '@/config/api';
@@ -330,6 +342,44 @@ const summary = computed(() => [
     empty: funnelFailed.value ? 'Could not count' : 'Counting…',
   },
 ]);
+
+/* -- Postal address, shared by every campaign -- */
+const settings = ref<CampaignSettings | null>(null);
+
+const editPostalAddress = async () => {
+  const { confirmed, value } = await confirmDialog({
+    title: 'Postal address',
+    description: 'It goes in the footer of every campaign from now on, including scheduled ones.',
+    confirmText: 'Save address',
+    input: {
+      type: 'text',
+      label: 'Address',
+      placeholder: 'Company name, street, city, postcode, country',
+      hint: 'Your registered office, or where you receive mail. One line.',
+      initialValue: settings.value?.postal_address ?? '',
+      validate: (text) => {
+        if (!String(text).trim()) return 'Enter the address.';
+        return String(text).trim().length > 255 ? 'Keep it under 255 characters.' : null;
+      },
+    },
+  });
+  if (!confirmed) return;
+
+  try {
+    const { data } = await campaignService.updateSettings({ postal_address: String(value).trim() });
+    settings.value = data;
+    refreshRender();
+    toast.success('Postal address saved');
+  } catch (error) {
+    toast.error('Could not save the address', { description: errorMessage(error, 'Please try again.') });
+  }
+};
+
+/** Added to the Send and Schedule questions while there is no address. */
+const addressWarning = () =>
+  settings.value && !settings.value.postal_address
+    ? ' The footer has no postal address, which anti-spam laws require.'
+    : '';
 
 /** Insert at the cursor of a plain text field. */
 const insertInto = (field: 'subject' | 'preheader', text: string) => {
@@ -520,7 +570,8 @@ const sendNow = async () => {
     title: `Send to ${plural(counted.will_receive, 'store')}?`,
     description:
       `“${form.subject.trim()}” goes out now to ${plural(counted.will_receive, 'email address', 'email addresses')}, in the background. `
-      + 'You can pause or cancel it while it sends, but emails already sent cannot be taken back.',
+      + 'You can pause or cancel it while it sends, but emails already sent cannot be taken back.'
+      + addressWarning(),
     confirmText: `Send to ${plural(counted.will_receive, 'store')}`,
   });
   if (!confirmed) return;
@@ -589,7 +640,8 @@ const schedule = async () => {
     title: 'Schedule this campaign',
     description:
       `It goes out on its own at this time, to whoever is in the audience then (now ${plural(counted.will_receive, 'store')}). `
-      + "It can't be edited while scheduled; unschedule it first.",
+      + "It can't be edited while scheduled; unschedule it first."
+      + addressWarning(),
     confirmText: 'Schedule',
     input: {
       type: 'datetime-local',
@@ -638,6 +690,8 @@ onMounted(async () => {
   campaignService.audienceOptions().then(({ data }) => (audienceOptions.value = data)).catch(() => {
     toast.error('Could not load the apps and plans');
   });
+  // Only the Review step shows it; without it the row is left out.
+  campaignService.settings().then(({ data }) => (settings.value = data)).catch(() => {});
 
   if (id.value !== null) {
     try {
