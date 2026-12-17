@@ -38,6 +38,12 @@ export const progressPercent = (campaign: Campaign) => {
   return Math.min(100, Math.round((done / campaign.total_recipients) * 100));
 };
 
+/** The mail provider a campaign went out through, by name. */
+export const providerName = (key: string | null | undefined) => {
+  const names: Record<string, string> = { ses: 'Amazon SES', sendgrid: 'SendGrid', mailtrap: 'Mailtrap' };
+  return key ? (names[key] ?? key) : 'the default mailer';
+};
+
 /** Variables a campaign can use, for the picker. */
 export const CAMPAIGN_VARIABLES: { key: string; label: string }[] = [
   { key: 'store_name', label: 'Store name' },
@@ -61,6 +67,10 @@ export const emptyAudience = (): CampaignAudience => ({
 });
 
 export const formatCount = (value: number) => value.toLocaleString();
+
+/** "8.2%" of a total; a dash when there is no total yet. */
+export const percentOf = (count: number, total: number) =>
+  total > 0 ? `${((count / total) * 100).toLocaleString(undefined, { maximumFractionDigits: 1 })}%` : '—';
 
 /** "1 store" / "1,083 stores". */
 export const plural = (count: number, one: string, many = `${one}s`) => `${formatCount(count)} ${count === 1 ? one : many}`;

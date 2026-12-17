@@ -74,10 +74,11 @@
         <Card v-for="stat in stats" :key="stat.label" class="gap-1 px-5 py-4">
           <span class="text-sm text-muted-foreground">{{ stat.label }}</span>
           <span :class="cn('font-heading text-2xl font-semibold tabular-nums', stat.class)">{{ stat.value }}</span>
+          <span v-if="stat.note" class="text-xs text-muted-foreground">{{ stat.note }}</span>
         </Card>
       </div>
 
-      <Card v-if="!['draft', 'scheduled'].includes(campaign.status)" class="mb-6 gap-3 px-5 py-4">
+      <Card v-if="['preparing', 'sending', 'paused'].includes(campaign.status)" class="mb-6 gap-3 px-5 py-4">
         <div class="flex flex-wrap items-baseline justify-between gap-2 text-sm">
           <span class="font-medium">
             {{ campaign.status === 'preparing' ? 'Building the recipient list…' : `${progressPercent(campaign)}% done` }}
@@ -88,7 +89,7 @@
         <dl class="flex flex-wrap gap-x-6 gap-y-1 text-sm text-muted-foreground">
           <div v-if="campaign.sent_by"><dt class="inline">Sent by </dt><dd class="inline text-foreground">{{ campaign.sent_by.name }}</dd></div>
           <div v-if="campaign.created_by"><dt class="inline">Written by </dt><dd class="inline text-foreground">{{ campaign.created_by.name }}</dd></div>
-          <div><dt class="inline">Via </dt><dd class="inline text-foreground">{{ providerLabel }}</dd></div>
+          <div><dt class="inline">Via </dt><dd class="inline text-foreground">{{ providerName(campaign.mail_provider) }}</dd></div>
           <div v-if="campaign.bounced_count">
             <dt class="inline">Bounced </dt><dd class="inline text-destructive tabular-nums">{{ formatCount(campaign.bounced_count) }}</dd>
           </div>
@@ -98,101 +99,80 @@
         </dl>
       </Card>
 
-      <Card class="gap-0 overflow-hidden py-0">
-        <div class="flex flex-wrap items-center gap-3 border-b px-6 py-4">
-          <h2 class="mr-auto font-heading text-base font-semibold">Recipients</h2>
-          <SearchInput v-model="recipientSearch" placeholder="Search email" container-class="w-full sm:w-60" />
-          <SelectInput v-model="recipientStatus" :options="recipientStatusOptions" select-class="w-36" />
+      <CampaignRecipients v-if="notStarted" :campaign="campaign" />
+
+      <Tabs v-else v-model="tab" class="gap-6">
+        <div class="max-w-full no-scrollbar overflow-x-auto overflow-y-hidden">
+          <TabsList>
+            <TabsTrigger v-for="item in tabs" :key="item.value" :value="item.value">{{ item.label }}</TabsTrigger>
+          </TabsList>
         </div>
-        <Table>
-          <TableHeader class="bg-muted/50">
-            <TableRow>
-              <TableHead class="px-6">Email</TableHead>
-              <TableHead class="px-6">Store</TableHead>
-              <TableHead class="px-6">App</TableHead>
-              <TableHead class="px-6">Status</TableHead>
-              <TableHead class="px-6">Sent</TableHead>
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            <template v-if="recipientsLoading">
-              <TableRow v-for="i in 5" :key="i">
-                <TableCell class="px-6 py-4"><SkeletonLoader width="200px" height="16px" /></TableCell>
-                <TableCell class="px-6 py-4"><SkeletonLoader width="140px" height="16px" /></TableCell>
-                <TableCell class="px-6 py-4"><SkeletonLoader width="100px" height="16px" /></TableCell>
-                <TableCell class="px-6 py-4"><SkeletonLoader width="70px" height="20px" /></TableCell>
-                <TableCell class="px-6 py-4"><SkeletonLoader width="110px" height="16px" /></TableCell>
-              </TableRow>
-            </template>
-            <TableEmpty v-else-if="recipients.length === 0" :colspan="5">
-              <Empty class="py-10">
-                <EmptyHeader>
-                  <EmptyMedia variant="icon"><Users /></EmptyMedia>
-                  <EmptyTitle>{{ recipientEmptyTitle }}</EmptyTitle>
-                </EmptyHeader>
-              </Empty>
-            </TableEmpty>
-            <template v-else>
-              <TableRow v-for="row in recipients" :key="row.id">
-                <TableCell class="px-6 py-4 font-medium">{{ row.email }}</TableCell>
-                <TableCell class="max-w-56 truncate px-6 py-4 text-muted-foreground">{{ row.store_name || row.store_url || '—' }}</TableCell>
-                <TableCell class="px-6 py-4 text-muted-foreground">{{ row.app_name ?? '—' }}</TableCell>
-                <TableCell class="max-w-72 px-6 py-4 whitespace-normal">
-                  <div class="flex flex-wrap gap-1.5">
-                    <StatusBadge :tone="RECIPIENT_STATUS[row.status].tone">{{ RECIPIENT_STATUS[row.status].label }}</StatusBadge>
-                    <StatusBadge v-if="row.complained_at" tone="warning">Marked as spam</StatusBadge>
-                  </div>
-                  <span v-if="row.error" class="mt-1 block text-xs break-words text-muted-foreground">{{ row.error }}</span>
-                </TableCell>
-                <TableCell class="px-6 py-4 whitespace-nowrap text-muted-foreground">{{ formatDateTime(row.sent_at, '—') }}</TableCell>
-              </TableRow>
-            </template>
-          </TableBody>
-        </Table>
-        <AppPagination
-          v-if="!recipientsLoading && recipientTotal > 0"
-          :current-page="recipientPage"
-          :last-page="recipientLastPage"
-          :per-page="recipientPerPage"
-          :total="recipientTotal"
-          :from="recipientFrom"
-          :to="recipientTo"
-          item-label="recipients"
-          @update:current-page="(value) => loadRecipients(value)"
-          @update:per-page="(value) => { recipientPerPage = value; loadRecipients(1); }"
-        />
-      </Card>
+
+        <TabsContent v-for="value in reportTabs" :key="value" :value="value">
+          <div v-if="!report" class="flex justify-center py-20">
+            <Spinner v-if="!reportFailed" class="size-6" />
+            <div v-else class="flex flex-col items-center gap-4 text-sm text-muted-foreground">
+              The report could not be loaded.
+              <Button variant="outline" size="sm" @click="loadReport">Try again</Button>
+            </div>
+          </div>
+          <CampaignOverview
+            v-else-if="value === 'overview'"
+            v-model:human-only="humanOnly"
+            :campaign="campaign"
+            :report="report"
+            @show-link="showLink"
+            @open-tab="(next) => (tab = next)"
+          />
+          <div v-else-if="value === 'activity'" class="flex flex-col gap-6">
+            <LinkTable :report="report" @show="showLink">
+              <template #actions>
+                <Button variant="outline" size="sm" @click="tab = 'clicks'">Click map</Button>
+              </template>
+            </LinkTable>
+            <LinkActivityLog id="link-activity-log" v-model:link="activityLink" v-model:mode="activityMode" :campaign-id="campaign.id" :links="report.links" />
+          </div>
+          <ClickMap v-else-if="value === 'clicks'" :campaign-id="campaign.id" :report="report" />
+          <CampaignLocations v-else :report="report" />
+        </TabsContent>
+
+        <TabsContent value="recipients">
+          <CampaignRecipients ref="recipientsTable" :campaign="campaign" />
+        </TabsContent>
+      </Tabs>
     </template>
   </div>
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
-import { ArrowLeft, Ban, CalendarX2, Copy, Pause, Pencil, Play, RotateCcw, Users } from '@lucide/vue';
+import { ArrowLeft, Ban, CalendarX2, Copy, Pause, Pencil, Play, RotateCcw } from '@lucide/vue';
 import { cn } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
-import { Empty, EmptyHeader, EmptyMedia, EmptyTitle } from '@/components/ui/empty';
 import { Spinner } from '@/components/ui/spinner';
-import { Table, TableBody, TableCell, TableEmpty, TableHead, TableHeader, TableRow } from '@/components/ui/table';
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import AppAlert from '@/components/common/AppAlert.vue';
-import AppPagination from '@/components/common/AppPagination.vue';
 import PageHeader from '@/components/common/PageHeader.vue';
-import SearchInput from '@/components/common/SearchInput.vue';
-import SelectInput from '@/components/common/SelectInput.vue';
-import SkeletonLoader from '@/components/common/SkeletonLoader.vue';
-import StatusBadge from '@/components/common/StatusBadge.vue';
+import CampaignOverview from '@/components/campaigns/CampaignOverview.vue';
 import CampaignProgress from '@/components/campaigns/CampaignProgress.vue';
+import CampaignRecipients from '@/components/campaigns/CampaignRecipients.vue';
 import CampaignStatusBadge from '@/components/campaigns/CampaignStatusBadge.vue';
-import { RECIPIENT_STATUS, formatCount, isInFlight, plural, progressPercent } from '@/components/campaigns/campaignMeta';
-import { campaignService, type Campaign, type CampaignProgress as Progress, type CampaignRecipient, type RecipientStatus } from '@/services/campaignService';
+import ClickMap from '@/components/campaigns/ClickMap.vue';
+import LinkActivityLog from '@/components/campaigns/LinkActivityLog.vue';
+import LinkTable from '@/components/campaigns/LinkTable.vue';
+import { formatCount, isInFlight, percentOf, plural, progressPercent, providerName } from '@/components/campaigns/campaignMeta';
+import { campaignService, type Campaign, type CampaignProgress as Progress, type CampaignReport } from '@/services/campaignService';
 import { useAuthStore } from '@/stores/auth';
 import { confirmDialog } from '@/utils/confirm';
 import { formatDateTime, formatRelative } from '@/utils/date';
 import { errorMessage } from '@/utils/errors';
 import { toast } from '@/utils/toast';
 import echo from '@/utils/echo';
+
+// The world map is large; loaded only when its tab is opened.
+const CampaignLocations = defineAsyncComponent(() => import('@/components/campaigns/CampaignLocations.vue'));
 
 // Polling is the fallback; once live updates arrive it only double-checks.
 const POLL_MS = 4000;
@@ -221,16 +201,91 @@ const waitingForWorker = computed(() => {
   return !!c && c.status === 'preparing' && Date.now() - new Date(c.updated_at).getTime() > 2 * 60_000;
 });
 
-const stats = computed(() => {
+// Drafts and scheduled campaigns have no recipients, so nothing to report.
+const notStarted = computed(() => ['draft', 'scheduled'].includes(campaign.value?.status ?? 'draft'));
+const tracked = computed(() => !!campaign.value && (campaign.value.clicked_count !== null || campaign.value.opened_count !== null));
+
+interface Stat {
+  label: string;
+  value: string;
+  note?: string;
+  class?: string;
+}
+
+const stats = computed<Stat[]>(() => {
   const c = campaign.value!;
-  const draft = c.status === 'draft' || c.status === 'scheduled';
+
+  if (tracked.value) {
+    const r = report.value;
+    const opens = r ? (humanOnly.value ? r.opened : r.opened_all) : 0;
+    const stat = (label: string, on: boolean, count: number, note = plural(count, 'store')): Stat => {
+      if (!on) return { label, value: '—', note: 'Not tracked' };
+      return r ? { label, value: percentOf(count, c.sent_count), note } : { label, value: '…', note: ' ' };
+    };
+    return [
+      { label: 'Sent', value: formatCount(c.sent_count), note: `of ${plural(c.total_recipients, 'recipient')}` },
+      stat('Clicked', c.clicked_count !== null, r?.clicked ?? 0),
+      stat('Opened, estimate', c.opened_count !== null, opens, `${plural(opens, 'store')}, ${humanOnly.value ? 'without' : 'with'} automatic opens`),
+      stat('Unsubscribed', true, r?.unsubscribed ?? 0),
+    ];
+  }
+
+  const count = (value: number) => (notStarted.value ? '—' : formatCount(value));
   return [
-    { label: 'Recipients', value: draft ? '—' : formatCount(c.total_recipients), class: '' },
-    { label: 'Sent', value: draft ? '—' : formatCount(c.sent_count), class: '' },
-    { label: 'Failed', value: draft ? '—' : formatCount(c.failed_count), class: c.failed_count ? 'text-destructive' : '' },
-    { label: 'Skipped', value: draft ? '—' : formatCount(c.skipped_count), class: '' },
+    { label: 'Recipients', value: count(c.total_recipients) },
+    { label: 'Sent', value: count(c.sent_count) },
+    { label: 'Failed', value: count(c.failed_count), class: c.failed_count ? 'text-destructive' : '' },
+    { label: 'Skipped', value: count(c.skipped_count) },
   ];
 });
+
+/* -- Report -- */
+const report = ref<CampaignReport | null>(null);
+const reportFailed = ref(false);
+const humanOnly = ref(true);
+
+const loadReport = async () => {
+  if (notStarted.value) return;
+  try {
+    const { data } = await campaignService.report(id);
+    report.value = data;
+    reportFailed.value = false;
+  } catch {
+    // A failed refresh keeps the last numbers on screen.
+    reportFailed.value = !report.value;
+  }
+};
+
+/* -- Tabs; the open one is in the address, so Back and Reload keep it -- */
+const TABS = [
+  { value: 'overview', label: 'Overview' },
+  { value: 'activity', label: 'Link activity' },
+  { value: 'clicks', label: 'Click map' },
+  { value: 'locations', label: 'Locations' },
+  { value: 'recipients', label: 'Recipients' },
+] as const;
+type Tab = (typeof TABS)[number]['value'];
+
+const tabs = computed(() => TABS.filter(({ value }) => ['overview', 'recipients'].includes(value) || campaign.value?.clicked_count !== null));
+const reportTabs = computed(() => tabs.value.map(({ value }) => value).filter((value) => value !== 'recipients'));
+
+const tab = computed<Tab>({
+  // Without tracking there is little to see in the overview; open on the list.
+  get: () => tabs.value.find(({ value }) => value === route.query.tab)?.value ?? (tracked.value ? 'overview' : 'recipients'),
+  set: (value) => void router.replace({ query: { ...route.query, tab: value } }),
+});
+
+const activityLink = ref('all');
+const activityMode = ref('each');
+/** A number in a link table: the stores behind it. */
+const showLink = async (link: string) => {
+  activityLink.value = link;
+  activityMode.value = link === 'all' ? 'each' : 'store';
+  await router.replace({ query: { ...route.query, tab: 'activity' } });
+  await nextTick();
+  // The log is under the link table, often below the edge of the screen.
+  document.getElementById('link-activity-log')?.scrollIntoView({ behavior: 'smooth' });
+};
 
 const timingText = computed(() => {
   const c = campaign.value!;
@@ -239,67 +294,7 @@ const timingText = computed(() => {
   return '';
 });
 
-const providerLabel = computed(() => {
-  const key = campaign.value?.mail_provider;
-  const names: Record<string, string> = { ses: 'Amazon SES', sendgrid: 'SendGrid', mailtrap: 'Mailtrap' };
-  return key ? (names[key] ?? key) : 'the default mailer';
-});
-
-/* -- Recipients table -- */
-const recipients = ref<CampaignRecipient[]>([]);
-const recipientsLoading = ref(true);
-const recipientSearch = ref('');
-const recipientStatus = ref<RecipientStatus | 'all'>('all');
-const recipientPage = ref(1);
-const recipientLastPage = ref(1);
-const recipientPerPage = ref(25);
-const recipientTotal = ref(0);
-const recipientFrom = ref<number | null>(null);
-const recipientTo = ref<number | null>(null);
-
-const recipientStatusOptions: { value: RecipientStatus | 'all'; label: string }[] = [
-  { value: 'all', label: 'All' },
-  ...(Object.entries(RECIPIENT_STATUS) as [RecipientStatus, { label: string }][]).map(([value, meta]) => ({ value, label: meta.label })),
-];
-
-const recipientEmptyTitle = computed(() => {
-  if (recipientSearch.value.trim() || recipientStatus.value !== 'all') return 'No recipients match';
-  if (campaign.value?.status === 'draft') return 'The recipient list is built when the campaign is sent';
-  if (campaign.value?.status === 'preparing') return 'Building the recipient list…';
-  return 'No recipients';
-});
-
-let recipientRequest = 0;
-const loadRecipients = async (pageNumber = 1, { quiet = false } = {}) => {
-  const current = ++recipientRequest;
-  if (!quiet) recipientsLoading.value = true;
-  try {
-    const { data } = await campaignService.recipients(id, {
-      status: recipientStatus.value === 'all' ? undefined : recipientStatus.value,
-      search: recipientSearch.value.trim(),
-      page: pageNumber,
-      per_page: recipientPerPage.value,
-    });
-    if (current !== recipientRequest) return;
-    recipients.value = data.data;
-    recipientPage.value = data.current_page;
-    recipientLastPage.value = data.last_page;
-    recipientTotal.value = data.total;
-    recipientFrom.value = data.from;
-    recipientTo.value = data.to;
-  } catch (error) {
-    if (!quiet) toast.error('Could not load the recipients', { description: errorMessage(error, 'Please try again.') });
-  } finally {
-    if (current === recipientRequest) recipientsLoading.value = false;
-  }
-};
-
-let searchTimer: number | undefined;
-watch(recipientSearch, () => {
-  window.clearTimeout(searchTimer);
-  searchTimer = window.setTimeout(() => loadRecipients(1), 300);
-});
-watch(recipientStatus, () => loadRecipients(1));
+const recipientsTable = ref<{ refresh: () => Promise<void> } | null>(null);
 
 /* -- Campaign + polling while it sends -- */
 const load = async ({ quiet = false } = {}) => {
@@ -319,12 +314,18 @@ const schedulePoll = () => {
   window.clearTimeout(pollTimer);
   if (!campaign.value || !isInFlight(campaign.value.status)) return;
   pollTimer = window.setTimeout(async () => {
-    await Promise.all([load({ quiet: true }), loadRecipients(recipientPage.value, { quiet: true })]);
+    await Promise.all([load({ quiet: true }), recipientsTable.value?.refresh()]);
     schedulePoll();
   }, live.value ? LIVE_POLL_MS : POLL_MS);
 };
 
 watch(() => campaign.value?.status, schedulePoll);
+
+// Clicks and opens keep coming long after the sending is done.
+const REPORT_MS = 30_000;
+const reportTimer = window.setInterval(() => {
+  if (tracked.value && !document.hidden) loadReport();
+}, REPORT_MS);
 
 /* -- Live progress (CampaignProgressUpdated over Reverb) -- */
 const channel = `campaigns.${id}`;
@@ -335,16 +336,19 @@ const onProgress = (event: { campaign: Progress }) => {
   live.value = true;
   campaign.value = { ...campaign.value, ...event.campaign };
   if (!wasLive) schedulePoll();
-  // Several chunks may report within a second; refresh the table once.
+  // Several chunks may report within a second; refresh the rest once.
   window.clearTimeout(recipientsTimer);
-  recipientsTimer = window.setTimeout(() => loadRecipients(recipientPage.value, { quiet: true }), 1000);
+  recipientsTimer = window.setTimeout(() => {
+    recipientsTable.value?.refresh();
+    loadReport();
+  }, 1000);
   // retryable_count is not in the event; fetch it once the campaign settles.
   if (['completed', 'paused'].includes(event.campaign.status)) load({ quiet: true });
 };
 
 onBeforeUnmount(() => {
   window.clearTimeout(pollTimer);
-  window.clearTimeout(searchTimer);
+  window.clearInterval(reportTimer);
   window.clearTimeout(recipientsTimer);
   echo.leave(channel);
 });
@@ -387,7 +391,7 @@ const control = async (action: keyof typeof CONTROLS) => {
     const { data } = await call(id);
     campaign.value = data;
     toast.success(done);
-    loadRecipients(recipientPage.value, { quiet: true });
+    recipientsTable.value?.refresh();
   } catch (error) {
     toast.error('Could not do that', { description: errorMessage(error, 'Please try again.') });
     load({ quiet: true });
@@ -411,7 +415,7 @@ const duplicate = async () => {
 
 onMounted(async () => {
   await load();
-  loadRecipients();
+  loadReport();
   echo.private(channel).listen('.campaign.progress', onProgress);
 });
 </script>

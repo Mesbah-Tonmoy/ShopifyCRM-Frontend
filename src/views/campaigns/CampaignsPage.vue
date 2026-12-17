@@ -26,7 +26,8 @@
             <TableHead class="px-6">Status</TableHead>
             <TableHead class="px-6">Recipients</TableHead>
             <TableHead class="px-6">Progress</TableHead>
-            <TableHead class="px-6">Failed</TableHead>
+            <TableHead class="px-6">Clicked</TableHead>
+            <TableHead class="px-6">Opened</TableHead>
             <TableHead class="px-6">Created by</TableHead>
             <TableHead class="px-6">Sent</TableHead>
             <TableHead class="px-6"><span class="sr-only">Actions</span></TableHead>
@@ -39,14 +40,15 @@
               <TableCell class="px-6 py-4"><SkeletonLoader width="80px" height="20px" /></TableCell>
               <TableCell class="px-6 py-4"><SkeletonLoader width="50px" height="16px" /></TableCell>
               <TableCell class="px-6 py-4"><SkeletonLoader width="140px" height="16px" /></TableCell>
-              <TableCell class="px-6 py-4"><SkeletonLoader width="30px" height="16px" /></TableCell>
+              <TableCell class="px-6 py-4"><SkeletonLoader width="40px" height="16px" /></TableCell>
+              <TableCell class="px-6 py-4"><SkeletonLoader width="40px" height="16px" /></TableCell>
               <TableCell class="px-6 py-4"><SkeletonLoader width="90px" height="16px" /></TableCell>
               <TableCell class="px-6 py-4"><SkeletonLoader width="90px" height="16px" /></TableCell>
               <TableCell class="px-6 py-4" />
             </TableRow>
           </template>
 
-          <TableEmpty v-else-if="campaigns.length === 0" :colspan="8">
+          <TableEmpty v-else-if="campaigns.length === 0" :colspan="9">
             <Empty class="py-10">
               <EmptyHeader>
                 <EmptyMedia variant="icon"><Send /></EmptyMedia>
@@ -71,10 +73,14 @@
               </TableCell>
               <TableCell class="px-6 py-4"><CampaignStatusBadge :status="item.status" /></TableCell>
               <TableCell class="px-6 py-4 tabular-nums">{{ notStarted(item) ? '—' : formatCount(item.total_recipients) }}</TableCell>
-              <TableCell class="px-6 py-4"><CampaignProgress :campaign="item" /></TableCell>
-              <TableCell class="px-6 py-4 tabular-nums" :class="item.failed_count ? 'text-destructive' : 'text-muted-foreground'">
-                {{ notStarted(item) ? '—' : formatCount(item.failed_count) }}
+              <TableCell class="px-6 py-4">
+                <CampaignProgress :campaign="item" />
+                <span v-if="item.failed_count" class="mt-1 block text-xs text-destructive tabular-nums">{{ formatCount(item.failed_count) }} failed</span>
               </TableCell>
+              <TableCell class="px-6 py-4 whitespace-nowrap tabular-nums" :class="item.clicked_count === null && 'text-muted-foreground'">
+                {{ engagement(item, item.clicked_count) }}
+              </TableCell>
+              <TableCell class="px-6 py-4 whitespace-nowrap text-muted-foreground tabular-nums">{{ engagement(item, item.opened_count) }}</TableCell>
               <TableCell class="px-6 py-4 text-muted-foreground">{{ item.created_by?.name ?? '—' }}</TableCell>
               <TableCell class="px-6 py-4 whitespace-nowrap text-muted-foreground">{{ formatDate(item.started_at, '—') }}</TableCell>
               <TableCell class="px-6 py-4 text-right">
@@ -133,7 +139,7 @@ import SelectInput from '@/components/common/SelectInput.vue';
 import SkeletonLoader from '@/components/common/SkeletonLoader.vue';
 import CampaignProgress from '@/components/campaigns/CampaignProgress.vue';
 import CampaignStatusBadge from '@/components/campaigns/CampaignStatusBadge.vue';
-import { CAMPAIGN_STATUS, formatCount, isInFlight } from '@/components/campaigns/campaignMeta';
+import { CAMPAIGN_STATUS, formatCount, isInFlight, percentOf } from '@/components/campaigns/campaignMeta';
 import { campaignService, type Campaign, type CampaignStatus } from '@/services/campaignService';
 import { useAuthStore } from '@/stores/auth';
 import { confirmDialog, escapeHtml } from '@/utils/confirm';
@@ -163,6 +169,12 @@ const statusOptions: { value: CampaignStatus | 'all'; label: string }[] = [
 
 /** Drafts and scheduled campaigns have no recipient list yet. */
 const notStarted = (item: Campaign) => item.status === 'draft' || item.status === 'scheduled';
+
+/** Null means it was not recorded, which is not the same as nobody. */
+const engagement = (item: Campaign, count: number | null) => {
+  if (notStarted(item)) return '—';
+  return count === null ? 'Not tracked' : percentOf(count, item.sent_count);
+};
 
 const filtered = computed(() => search.value.trim() !== '' || status.value !== 'all');
 

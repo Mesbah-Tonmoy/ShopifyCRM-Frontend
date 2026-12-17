@@ -205,6 +205,12 @@ button:disabled {
     --chart-3: oklch(0.596 0.145 163.225);
     --chart-4: oklch(0.508 0.118 165.612);
     --chart-5: oklch(0.432 0.095 166.913);
+    /* World map: 0 = nothing known, then 1 (few) to 4 (most). Away from the card in both themes. */
+    --map-0: oklch(0.925 0.005 214.3);
+    --map-1: oklch(0.86 0.075 165);
+    --map-2: oklch(0.74 0.125 163.5);
+    --map-3: oklch(0.6 0.135 163.2);
+    --map-4: oklch(0.44 0.1 166);
     --radius: 0.625rem;
     --sidebar: oklch(0.987 0.002 197.1);
     --sidebar-foreground: oklch(0.148 0.004 228.8);
@@ -242,6 +248,11 @@ button:disabled {
     --chart-3: oklch(0.596 0.145 163.225);
     --chart-4: oklch(0.508 0.118 165.612);
     --chart-5: oklch(0.432 0.095 166.913);
+    --map-0: oklch(0.31 0.011 216.9);
+    --map-1: oklch(0.41 0.075 167);
+    --map-2: oklch(0.53 0.115 165);
+    --map-3: oklch(0.69 0.155 162.5);
+    --map-4: oklch(0.87 0.14 164.9);
     --sidebar: oklch(0.218 0.008 223.9);
     --sidebar-foreground: oklch(0.987 0.002 197.1);
     --sidebar-primary: oklch(0.696 0.17 162.48);

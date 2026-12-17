@@ -27,6 +27,18 @@ export interface CampaignAudience {
   timezone: string | null;
 }
 
+/** What a campaign records, and the UTM tags its links get. */
+export interface CampaignTracking {
+  clicks: boolean;
+  opens: boolean;
+  utm: boolean;
+  utm_source: string | null;
+  utm_medium: string | null;
+  /** Null: made from the campaign's name. */
+  utm_campaign: string | null;
+  utm_content: string | null;
+}
+
 export interface UserRef {
   id: number;
   name: string;
@@ -45,6 +57,9 @@ export interface Campaign {
   bounced_count: number;
   /** Delivered, then marked as spam. */
   complained_count: number;
+  /** Stores, automatic clicks left out. Null when clicks were not tracked (or nothing was sent). */
+  clicked_count: number | null;
+  opened_count: number | null;
   error: string | null;
   created_by: UserRef | null;
   sent_by: UserRef | null;
@@ -60,6 +75,8 @@ export interface Campaign {
   body_html?: string | null;
   body_json?: Record<string, unknown> | null;
   audience?: CampaignAudience;
+  /** Null on campaigns sent before tracking existed. */
+  tracking?: CampaignTracking | null;
   mail_provider?: string | null;
   /** Failed emails Retry would send again (not addresses refused outright). */
   retryable_count?: number;
@@ -91,6 +108,8 @@ export interface CampaignInput {
   body_html: string | null;
   body_json: Record<string, unknown> | null;
   audience: CampaignAudience;
+  /** Left out until the defaults are known; the server then keeps what it has. */
+  tracking?: CampaignTracking;
 }
 
 export interface AudienceOptions {
@@ -154,6 +173,65 @@ export interface CampaignRecipient {
   store_name: string | null;
   store_url: string | null;
   app_name: string | null;
+  first_clicked_at: string | null;
+  click_count: number;
+  first_opened_at: string | null;
+  /** Opened by a machine (Apple Mail, a scanner); says nothing when first_opened_at is set. */
+  opened_automatically: boolean;
+}
+
+export interface ReportLink {
+  id: number;
+  position: number;
+  label: string;
+  url: string;
+  stores: number;
+  clicks: number;
+}
+
+/** Counts stores unless it says clicks or opens; automatic ones are left out unless it says all. */
+export interface CampaignReport {
+  tracks_clicks: boolean;
+  tracks_opens: boolean;
+  clicked: number;
+  opened: number;
+  opened_all: number;
+  unsubscribed: number;
+  /** Per step of `step_hours`, counted from when each store was sent its copy. */
+  timeline: { step_hours: number; clicks: number[]; opens: number[]; opens_all: number[] };
+  links: ReportLink[];
+  unsubscribe_page: { stores: number; clicks: number };
+  automatic_clicks: number;
+  countries: { code: string; stores: number }[];
+  country_unknown: number;
+}
+
+interface ActivityStore {
+  id: number;
+  store_name: string | null;
+  store_url: string | null;
+  email: string | null;
+  link: string;
+}
+
+/** One click. */
+export interface LinkClick extends ActivityStore {
+  occurred_at: string;
+}
+
+/** One store's clicks together. */
+export interface LinkStore extends ActivityStore {
+  clicks: number;
+  first_at: string;
+  last_at: string;
+}
+
+export interface LinkActivityFilters {
+  /** A link's id, or 'unsubscribe' for visits to our own page. */
+  link?: string;
+  search?: string;
+  page?: number;
+  per_page?: number;
 }
 
 export interface CampaignFilters {
@@ -193,7 +271,7 @@ export interface SuppressionAddResult extends ApiResponse<null> {
 }
 
 export interface RecipientFilters {
-  status?: RecipientStatus;
+  status?: RecipientStatus | 'clicked' | 'opened';
   search?: string;
   page?: number;
   per_page?: number;
@@ -203,6 +281,8 @@ export interface RecipientFilters {
 export interface CampaignSettings {
   /** Printed in every footer; null when none is set. */
   postal_address: string | null;
+  /** What a new campaign starts with. */
+  tracking_defaults: CampaignTracking;
 }
 
 export const campaignService = {
@@ -210,7 +290,7 @@ export const campaignService = {
     return apiService.get<CampaignSettings>('/campaigns/settings');
   },
 
-  updateSettings(data: CampaignSettings): Promise<ApiResponse<CampaignSettings>> {
+  updateSettings(data: Pick<CampaignSettings, 'postal_address'>): Promise<ApiResponse<CampaignSettings>> {
     return apiService.put<CampaignSettings>('/campaigns/settings', data);
   },
 
@@ -307,7 +387,29 @@ export const campaignService = {
     return apiService.get<PaginatedResponse<CampaignRecipient>>(`/campaigns/${id}/recipients${toQuery(filters, { skipEmpty: true })}`);
   },
 
-  /** Draft the email with AI from a description and/or a screenshot. */
+  report(id: number): Promise<ApiResponse<CampaignReport>> {
+    return apiService.get<CampaignReport>(`/campaigns/${id}/report`);
+  },
+
+  /** The email that was sent, with each link's share of clicks on it. */
+  clickMap(id: number): Promise<ApiResponse<{ html: string | null }>> {
+    return apiService.get<{ html: string | null }>(`/campaigns/${id}/click-map`);
+  },
+
+  linkClicks(id: number, filters: LinkActivityFilters): Promise<ApiResponse<PaginatedResponse<LinkClick>>> {
+    return apiService.get<PaginatedResponse<LinkClick>>(`/campaigns/${id}/link-activity${toQuery({ ...filters, mode: 'each' }, { skipEmpty: true })}`);
+  },
+
+  linkStores(id: number, filters: LinkActivityFilters): Promise<ApiResponse<PaginatedResponse<LinkStore>>> {
+    return apiService.get<PaginatedResponse<LinkStore>>(`/campaigns/${id}/link-activity${toQuery({ ...filters, mode: 'store' }, { skipEmpty: true })}`);
+  },
+
+  /** Everything the filters match, as CSV, in the viewer's time zone. */
+  exportLinkActivity(id: number, filters: LinkActivityFilters & { mode: 'each' | 'store' }): Promise<{ blob: Blob; filename: string }> {
+    const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    return apiService.download(`/campaigns/${id}/link-activity/export${toQuery({ ...filters, timezone }, { skipEmpty: true })}`, 'link_activity.csv');
+  },
+
   /**
    * A first draft, or - with `history`, the conversation so far - a revision
    * of its last draft. Nothing is kept server-side, so the whole conversation

@@ -167,6 +167,8 @@
             </FieldSet>
           </Card>
 
+          <TrackingSettings v-if="form.tracking" v-model="form.tracking" :campaign-name="form.name" :body-html="form.body_html" />
+
           <AppAlert v-if="!canSend" tone="neutral" title="Sending needs the Campaigns Send permission">
             You can write and save this draft. Someone with permission to send can review and send it.
           </AppAlert>
@@ -219,6 +221,7 @@ import AudienceBuilder from '@/components/campaigns/AudienceBuilder.vue';
 import AudienceFunnel from '@/components/campaigns/AudienceFunnel.vue';
 import CampaignStatusBadge from '@/components/campaigns/CampaignStatusBadge.vue';
 import EmailPreviewFrame from '@/components/campaigns/EmailPreviewFrame.vue';
+import TrackingSettings from '@/components/campaigns/TrackingSettings.vue';
 import VariablePicker from '@/components/campaigns/VariablePicker.vue';
 import { emptyAudience, plural } from '@/components/campaigns/campaignMeta';
 import {
@@ -230,6 +233,7 @@ import {
   type CampaignAudience,
   type CampaignInput,
   type CampaignSettings,
+  type CampaignTracking,
   type RenderedEmail,
 } from '@/services/campaignService';
 import type { ApiError } from '@/config/api';
@@ -289,6 +293,8 @@ const form = reactive({
   body_html: '',
   body_json: null as Record<string, unknown> | null,
   audience: emptyAudience() as CampaignAudience,
+  // Null until the server says what a new campaign starts with.
+  tracking: null as CampaignTracking | null,
 });
 
 const errors = reactive<Record<string, string>>({});
@@ -487,6 +493,7 @@ const payload = (): CampaignInput => ({
   body_html: form.body_html || null,
   body_json: form.body_json,
   audience: form.audience,
+  tracking: form.tracking ?? undefined,
 });
 
 const clearErrors = () => Object.keys(errors).forEach((key) => delete errors[key]);
@@ -683,6 +690,7 @@ const fill = (data: Campaign) => {
   form.body_html = data.body_html ?? '';
   form.body_json = data.body_json ?? null;
   form.audience = { ...emptyAudience(), ...(data.audience ?? {}) };
+  form.tracking = data.tracking ?? form.tracking;
   saved.value = snapshot();
 };
 
@@ -690,8 +698,14 @@ onMounted(async () => {
   campaignService.audienceOptions().then(({ data }) => (audienceOptions.value = data)).catch(() => {
     toast.error('Could not load the apps and plans');
   });
-  // Only the Review step shows it; without it the row is left out.
-  campaignService.settings().then(({ data }) => (settings.value = data)).catch(() => {});
+  // Only the Review step shows these; without them the row and the card are left out.
+  campaignService.settings().then(({ data }) => {
+    settings.value = data;
+    if (form.tracking) return;
+    // A default, not an edit: it must not count as an unsaved change.
+    form.tracking = data.tracking_defaults;
+    saved.value = JSON.stringify({ ...JSON.parse(saved.value), tracking: data.tracking_defaults });
+  }).catch(() => {});
 
   if (id.value !== null) {
     try {
