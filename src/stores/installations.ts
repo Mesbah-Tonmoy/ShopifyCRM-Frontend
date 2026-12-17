@@ -25,6 +25,8 @@ export const useInstallationsStore = defineStore('installations', () => {
     page?: number;
     per_page?: number;
     app_id?: number;
+    /** ISO code, or "unknown". */
+    country?: string;
     is_active?: boolean;
     search?: string;
     sort_by?: string;

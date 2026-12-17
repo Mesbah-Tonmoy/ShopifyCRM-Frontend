@@ -122,6 +122,12 @@ const routes = [
         meta: { permission: 'installations.view' }
       },
       {
+        path: 'installations/locations',
+        name: 'store-locations',
+        component: () => import('@/views/StoreLocationsPage.vue'),
+        meta: { permission: 'installations.view' }
+      },
+      {
         path: 'pricing-plan',
         name: 'pricing-plan',
         component: () => import('@/views/PricingPlanPage.vue'),

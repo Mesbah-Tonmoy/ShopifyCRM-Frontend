@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { onMounted, ref, computed, watch } from 'vue';
-import { useRoute } from 'vue-router';
+import { useRoute, useRouter } from 'vue-router';
 import { useInstallationsStore } from '@/stores/installations.ts';
 import { useAuthStore } from '@/stores/auth';
 import {
@@ -16,6 +16,7 @@ import {
   ExternalLink,
   List,
   ShoppingBag,
+  X,
 } from '@lucide/vue';
 import { Button } from '@/components/ui/button';
 import { Spinner } from '@/components/ui/spinner';
@@ -45,6 +46,7 @@ import { toggleInList } from '@/lib/list';
 const installationsStore = useInstallationsStore();
 const authStore = useAuthStore();
 const route = useRoute();
+const router = useRouter();
 const searchQuery = ref('');
 const dateFrom = ref('');
 const dateTo = ref('');
@@ -57,10 +59,20 @@ const perPage = ref(50);
 // Set when the list is opened for one app from the sidebar
 const appId = computed(() => route.query.app_id ? Number(route.query.app_id) : undefined);
 
+// Set when the list is opened for one country from the map: a code, or "unknown".
+const country = computed(() => (route.query.country ? String(route.query.country) : undefined));
+
+const clearCountry = () => {
+  router.replace({ query: { ...route.query, country: undefined } });
+};
+
 // Filter States
 const selectedPlans = ref<string[]>([]);
 const selectedShopifyPlans = ref<string[]>([]);
-const selectedStatuses = ref<boolean[]>([]);
+// The Store locations map links here with a country and a status.
+const selectedStatuses = ref<boolean[]>(
+  route.query.status === 'installed' ? [true] : route.query.status === 'uninstalled' ? [false] : [],
+);
 const installCountMin = ref<number | null>(null);
 const installCountMax = ref<number | null>(null);
 
@@ -130,6 +142,8 @@ watch(appId, () => {
   installationsStore.fetchFilters(appId.value);
 });
 
+watch(country, () => applyFilters());
+
 // Watch for per page changes and refetch
 watch(perPage, () => applyFilters());
 
@@ -183,6 +197,7 @@ const currentFilters = () => ({
   install_count_min: typeof installCountMin.value === 'number' ? installCountMin.value : undefined,
   install_count_max: typeof installCountMax.value === 'number' ? installCountMax.value : undefined,
   app_id: appId.value,
+  country: country.value,
 });
 
 const fetchData = async () => {
@@ -211,7 +226,9 @@ const resetFilters = () => {
   selectedStatuses.value = [];
   installCountMin.value = null;
   installCountMax.value = null;
-  applyFilters();
+  // Dropping the country refetches by itself.
+  if (country.value) clearCountry();
+  else applyFilters();
 };
 
 const handleSort = (column: string) => {
@@ -495,16 +512,21 @@ const getShopifyPlan = (shopifyPlan: string | null) => {
         <Card size="sm">
           <CardContent class="flex flex-wrap items-center justify-between gap-4">
             <!-- Left side: Search -->
-            <div class="flex items-center gap-2 min-w-[250px] max-w-md">
+            <div class="flex items-center gap-2 min-w-[250px] max-w-md flex-wrap">
               <SearchInput
                 v-model="searchQuery"
                 name="search"
                 placeholder="Search"
-                container-class="flex-1"
+                container-class="min-w-0 flex-[1_1_10rem]"
                 clearable
                 @search="applyFilters"
                 @clear="clearSearch"
               />
+
+              <Button v-if="country" variant="secondary" size="sm" :aria-label="`Country: ${countryName(country)}. Remove this filter.`" @click="clearCountry">
+                {{ country === 'unknown' ? 'Country unknown' : countryName(country) }}
+                <X />
+              </Button>
 
               <!-- Total Count -->
               <div class="text-sm font-medium text-muted-foreground whitespace-nowrap">

@@ -124,25 +124,9 @@
       <!-- 3. Review & send -->
       <TabsContent value="review" class="flex flex-wrap items-start gap-6">
         <div class="flex min-w-0 flex-[999_1_32rem] flex-col gap-6">
-          <Card class="gap-0 p-6">
-            <dl class="grid gap-x-6 gap-y-4 text-sm sm:grid-cols-[10rem_1fr]">
-              <template v-for="row in summary" :key="row.label">
-                <dt class="text-muted-foreground">{{ row.label }}</dt>
-                <dd :class="cn('min-w-0 break-words', !row.value && 'text-muted-foreground')">{{ row.value || row.empty }}</dd>
-              </template>
-              <template v-if="settings">
-                <dt class="text-muted-foreground">Postal address</dt>
-                <dd class="flex min-w-0 flex-wrap items-baseline gap-x-3 gap-y-1">
-                  <span :class="cn('min-w-0 break-words', !settings.postal_address && 'text-destructive')">
-                    {{ settings.postal_address || 'Missing. Anti-spam laws require one in the footer.' }}
-                  </span>
-                  <Button v-if="canSend" variant="link" size="sm" class="h-auto p-0" @click="editPostalAddress">
-                    {{ settings.postal_address ? 'Change' : 'Add address' }}
-                  </Button>
-                </dd>
-              </template>
-            </dl>
-          </Card>
+          <SendOptions v-model="form.timing" :audience="form.audience" />
+
+          <TrackingSettings v-if="form.tracking" v-model="form.tracking" :campaign-name="form.name" :body-html="form.body_html" />
 
           <Card class="gap-0 p-6">
             <FieldSet class="gap-3">
@@ -167,8 +151,6 @@
             </FieldSet>
           </Card>
 
-          <TrackingSettings v-if="form.tracking" v-model="form.tracking" :campaign-name="form.name" :body-html="form.body_html" />
-
           <AppAlert v-if="!canSend" tone="neutral" title="Sending needs the Campaigns Send permission">
             You can write and save this draft. Someone with permission to send can review and send it.
           </AppAlert>
@@ -180,20 +162,40 @@
             </Button>
             <span class="flex-1" />
             <span v-if="missing.length" class="text-sm text-muted-foreground">To send, add {{ missing.join(' and ') }}.</span>
-            <Button v-if="canSend" variant="outline" :disabled="busy || missing.length > 0" @click="schedule">
-              <Spinner v-if="busyAction === 'schedule'" />
-              <CalendarClock v-else />
-              Schedule…
-            </Button>
-            <Button v-if="canSend" :disabled="busy || missing.length > 0" @click="sendNow">
+            <Button v-if="canSend && form.timing.send_mode === 'now'" :disabled="busy || missing.length > 0" @click="sendNow">
               <Spinner v-if="busyAction === 'send'" />
               <Send v-else />
               Send now…
             </Button>
+            <Button v-else-if="canSend" :disabled="busy || missing.length > 0" @click="schedule">
+              <Spinner v-if="busyAction === 'schedule'" />
+              <CalendarClock v-else />
+              Schedule…
+            </Button>
           </div>
         </div>
 
-        <aside class="flex min-w-0 flex-[1_1_20rem] flex-col gap-4 lg:sticky lg:top-0">
+        <aside class="flex min-w-0 flex-[1_1_20rem] flex-col gap-4">
+          <Card class="gap-0 px-5 py-4 text-sm">
+            <h2 class="pb-3 font-heading font-semibold">Campaign summary</h2>
+            <dl class="flex flex-col">
+              <div v-for="row in summary" :key="row.label" class="flex justify-between gap-6 border-t py-3">
+                <dt class="shrink-0 text-muted-foreground">{{ row.label }}</dt>
+                <dd :class="cn('min-w-0 text-right break-words', !row.value && 'text-muted-foreground')">{{ row.value || row.empty }}</dd>
+              </div>
+              <div v-if="settings" class="flex justify-between gap-6 border-t pt-3">
+                <dt class="shrink-0 text-muted-foreground">Postal address</dt>
+                <dd class="min-w-0 text-right break-words">
+                  <span :class="cn(!settings.postal_address && 'text-destructive')">
+                    {{ settings.postal_address || 'Missing. Anti-spam laws require one in the footer.' }}
+                  </span>
+                  <Button v-if="canSend" variant="link" size="sm" class="ml-2 h-auto p-0" @click="editPostalAddress">
+                    {{ settings.postal_address ? 'Change' : 'Add address' }}
+                  </Button>
+                </dd>
+              </div>
+            </dl>
+          </Card>
           <AudienceFunnel :preview="funnel" :loading="funnelLoading" :failed="funnelFailed" />
           <EmailPreviewFrame :html="rendered?.html ?? ''" :subject="rendered?.subject" :sample-label="sampleLabel" :loading="renderLoading" />
         </aside>
@@ -221,9 +223,11 @@ import AudienceBuilder from '@/components/campaigns/AudienceBuilder.vue';
 import AudienceFunnel from '@/components/campaigns/AudienceFunnel.vue';
 import CampaignStatusBadge from '@/components/campaigns/CampaignStatusBadge.vue';
 import EmailPreviewFrame from '@/components/campaigns/EmailPreviewFrame.vue';
+import SendOptions from '@/components/campaigns/SendOptions.vue';
 import TrackingSettings from '@/components/campaigns/TrackingSettings.vue';
 import VariablePicker from '@/components/campaigns/VariablePicker.vue';
 import { emptyAudience, plural } from '@/components/campaigns/campaignMeta';
+import { goesOutText, sendNowTiming, timingProblem } from '@/components/campaigns/sendTiming';
 import {
   campaignService,
   type AiDraft,
@@ -240,7 +244,9 @@ import type { ApiError } from '@/config/api';
 import { useLeaveGuard } from '@/composables/useLeaveGuard';
 import { useAuthStore } from '@/stores/auth';
 import { confirmDialog } from '@/utils/confirm';
+import { formatDateTime } from '@/utils/date';
 import { errorMessage } from '@/utils/errors';
+import { browserTimezone, formatLocal } from '@/utils/timezone';
 import { toast } from '@/utils/toast';
 
 const STEPS = [
@@ -295,6 +301,7 @@ const form = reactive({
   audience: emptyAudience() as CampaignAudience,
   // Null until the server says what a new campaign starts with.
   tracking: null as CampaignTracking | null,
+  timing: sendNowTiming(),
 });
 
 const errors = reactive<Record<string, string>>({});
@@ -342,6 +349,11 @@ const summary = computed(() => [
   { label: 'From name', value: form.from_name.trim(), empty: "The email provider's" },
   { label: 'Reply-to', value: form.reply_to.trim(), empty: "The email provider's" },
   { label: 'Audience', value: audienceText.value, empty: 'No apps picked' },
+  {
+    label: 'Goes out',
+    value: form.timing.send_mode === 'now' ? 'Right away' : timingProblem(form.timing) ? '' : goesOutText(form.timing),
+    empty: 'No time set',
+  },
   {
     label: 'Recipients',
     value: funnel.value ? plural(funnel.value.will_receive, 'store') : '',
@@ -494,6 +506,7 @@ const payload = (): CampaignInput => ({
   body_json: form.body_json,
   audience: form.audience,
   tracking: form.tracking ?? undefined,
+  ...form.timing,
 });
 
 const clearErrors = () => Object.keys(errors).forEach((key) => delete errors[key]);
@@ -615,18 +628,20 @@ const applyAiDraft = (draft: AiDraft) => {
   });
 };
 
-/* -- Schedule for later -- */
-const pad = (value: number) => String(value).padStart(2, '0');
-/** A Date as the value of a datetime-local input, in local time. */
-const toLocalInput = (date: Date) =>
-  `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
-
+/* -- Send later, or by time zone -- */
 /**
  * Asked in the app-wide dialog, like Send now: a dialog owned by this page
  * would still be closing when the page navigates away, and unmounting it
  * mid-animation could leave the next page blank.
  */
 const schedule = async () => {
+  // Checked on click, not only while typing: time has passed since.
+  const problem = timingProblem(form.timing);
+  if (problem) {
+    toast.error(problem);
+    return;
+  }
+
   window.clearTimeout(funnelTimer);
   const counted = await fetchFunnel();
   if (!counted) {
@@ -638,38 +653,25 @@ const schedule = async () => {
     return;
   }
 
-  // Default: a round hour, about an hour from now.
-  const suggested = new Date(Date.now() + 15 * 60_000);
-  suggested.setMinutes(0, 0, 0);
-  suggested.setHours(suggested.getHours() + 1);
+  const question = form.timing.send_mode === 'timezones'
+    ? await timezoneQuestion()
+    : {
+        title: 'Schedule this campaign?',
+        description: `It goes out ${goesOutText(form.timing)}, to whoever is in the audience then (now ${plural(counted.will_receive, 'store')}). `,
+      };
+  if (!question) return;
 
-  const { confirmed, value } = await confirmDialog({
-    title: 'Schedule this campaign',
-    description:
-      `It goes out on its own at this time, to whoever is in the audience then (now ${plural(counted.will_receive, 'store')}). `
-      + "It can't be edited while scheduled; unschedule it first."
-      + addressWarning(),
+  const { confirmed } = await confirmDialog({
+    title: question.title,
+    description: `${question.description}It can't be edited while scheduled; unschedule it first.${addressWarning()}`,
     confirmText: 'Schedule',
-    input: {
-      type: 'datetime-local',
-      label: 'Send at',
-      initialValue: toLocalInput(suggested),
-      min: toLocalInput(new Date(Date.now() + 5 * 60_000)),
-      hint: `Your time zone (${Intl.DateTimeFormat().resolvedOptions().timeZone}).`,
-      validate: (picked) => {
-        const at = new Date(String(picked));
-        if (!picked || Number.isNaN(at.getTime())) return 'Pick a date and time.';
-        if (at.getTime() < Date.now() + 2 * 60_000) return 'Pick a time at least a couple of minutes from now.';
-        return null;
-      },
-    },
   });
   if (!confirmed) return;
 
   await run('schedule', async () => {
     if (!(await save()) || id.value === null) return;
     try {
-      const response = await campaignService.schedule(id.value, new Date(String(value)).toISOString());
+      const response = await campaignService.schedule(id.value, form.timing);
       toast.success(response.message || 'Scheduled');
       leaving.value = true;
       router.push({ name: 'campaign-detail', params: { id: id.value } });
@@ -677,6 +679,33 @@ const schedule = async () => {
       toast.error('Could not schedule it', { description: errorMessage(error, 'Please try again.') });
     }
   });
+};
+
+/** Counted again for the question; null (with the reason shown) when there is nothing to ask. */
+const timezoneQuestion = async (): Promise<{ title: string; description: string } | null> => {
+  try {
+    const { data } = await campaignService.timezonePreview({
+      audience: form.audience,
+      local_send_at: form.timing.local_send_at!,
+      fallback_timezone: form.timing.fallback_timezone,
+    });
+    const first = data.zones[0];
+    const last = data.zones[data.zones.length - 1];
+    if (!first || !last) {
+      toast.error('None of these stores has a known time zone.', { description: 'Pick a time zone for them.' });
+      return null;
+    }
+    const stores = data.zones.reduce((sum, zone) => sum + zone.stores, 0);
+    const hours = Math.round((new Date(last.at).getTime() - new Date(first.at).getTime()) / 3_600_000);
+    return {
+      title: `Schedule for ${plural(stores, 'store')} by time zone?`,
+      description: `Each store gets it ${formatLocal(form.timing.local_send_at!)}, its own time. The first leaves ${formatDateTime(first.at)} your time`
+        + `${hours ? ` and the last about ${plural(hours, 'hour')} later` : ''}. `,
+    };
+  } catch (error) {
+    toast.error('Could not work out the time zones', { description: errorMessage(error, 'Please try again.') });
+    return null;
+  }
 };
 
 /* -- Loading -- */
@@ -691,6 +720,14 @@ const fill = (data: Campaign) => {
   form.body_json = data.body_json ?? null;
   form.audience = { ...emptyAudience(), ...(data.audience ?? {}) };
   form.tracking = data.tracking ?? form.tracking;
+  form.timing = data.send_mode === 'now'
+    ? sendNowTiming()
+    : {
+        send_mode: data.send_mode,
+        local_send_at: data.local_send_at,
+        schedule_timezone: data.schedule_timezone ?? browserTimezone,
+        fallback_timezone: data.fallback_timezone,
+      };
   saved.value = snapshot();
 };
 

@@ -121,6 +121,7 @@ const navigation = computed<NavSection[]>(() => {
               to: { name: 'installations' },
               isActive: route.name === 'installations' && !route.query.app_id,
             },
+            { title: 'Store locations', to: { name: 'store-locations' }, isActive: route.name === 'store-locations' },
             ...appsStore.apps.map((app) => ({
               title: app.app_name,
               to: { name: 'installations', query: { app_id: app.id } },

@@ -64,10 +64,14 @@
       </AppAlert>
       <AppAlert v-else-if="campaign.status === 'paused'" tone="warning" title="Paused" class="mb-6">
         Nothing more is sent until you resume. {{ plural(pending, 'email') }} still to go.
+        <template v-if="byTimezone">Time zones whose time passes in the meantime are sent as soon as you resume.</template>
       </AppAlert>
       <AppAlert v-else-if="campaign.status === 'scheduled' && campaign.scheduled_at" tone="info" title="Scheduled" class="mb-6">
-        Goes out {{ formatDateTime(campaign.scheduled_at) }} ({{ formatRelative(campaign.scheduled_at) }}), to whoever is in the
-        audience at that moment. To change it, unschedule it first.
+        Goes out {{ goesOutText(campaign) }}. The first email leaves {{ formatRelative(campaign.scheduled_at) }}, and it goes to
+        whoever is in the audience then. To change it, unschedule it first.
+      </AppAlert>
+      <AppAlert v-else-if="campaign.status === 'sending' && byTimezone" tone="info" title="Sending by time zone" class="mb-6">
+        Each store gets it at its own local time, so this can take about a day. You can pause or cancel between time zones.
       </AppAlert>
 
       <div class="mb-6 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
@@ -99,7 +103,8 @@
         </dl>
       </Card>
 
-      <CampaignRecipients v-if="notStarted" :campaign="campaign" />
+      <CampaignTimezones v-if="notStarted && byTimezone && campaign.status === 'scheduled'" :campaign="campaign" />
+      <CampaignRecipients v-else-if="notStarted" :campaign="campaign" />
 
       <Tabs v-else v-model="tab" class="gap-6">
         <div class="max-w-full no-scrollbar overflow-x-auto overflow-y-hidden">
@@ -107,6 +112,10 @@
             <TabsTrigger v-for="item in tabs" :key="item.value" :value="item.value">{{ item.label }}</TabsTrigger>
           </TabsList>
         </div>
+
+        <TabsContent v-if="byTimezone" value="timezones">
+          <CampaignTimezones :campaign="campaign" />
+        </TabsContent>
 
         <TabsContent v-for="value in reportTabs" :key="value" :value="value">
           <div v-if="!report" class="flex justify-center py-20">
@@ -159,10 +168,12 @@ import CampaignOverview from '@/components/campaigns/CampaignOverview.vue';
 import CampaignProgress from '@/components/campaigns/CampaignProgress.vue';
 import CampaignRecipients from '@/components/campaigns/CampaignRecipients.vue';
 import CampaignStatusBadge from '@/components/campaigns/CampaignStatusBadge.vue';
+import CampaignTimezones from '@/components/campaigns/CampaignTimezones.vue';
 import ClickMap from '@/components/campaigns/ClickMap.vue';
 import LinkActivityLog from '@/components/campaigns/LinkActivityLog.vue';
 import LinkTable from '@/components/campaigns/LinkTable.vue';
 import { formatCount, isInFlight, percentOf, plural, progressPercent, providerName } from '@/components/campaigns/campaignMeta';
+import { goesOutText } from '@/components/campaigns/sendTiming';
 import { campaignService, type Campaign, type CampaignProgress as Progress, type CampaignReport } from '@/services/campaignService';
 import { useAuthStore } from '@/stores/auth';
 import { confirmDialog } from '@/utils/confirm';
@@ -203,6 +214,7 @@ const waitingForWorker = computed(() => {
 
 // Drafts and scheduled campaigns have no recipients, so nothing to report.
 const notStarted = computed(() => ['draft', 'scheduled'].includes(campaign.value?.status ?? 'draft'));
+const byTimezone = computed(() => campaign.value?.send_mode === 'timezones');
 const tracked = computed(() => !!campaign.value && (campaign.value.clicked_count !== null || campaign.value.opened_count !== null));
 
 interface Stat {
@@ -258,6 +270,7 @@ const loadReport = async () => {
 
 /* -- Tabs; the open one is in the address, so Back and Reload keep it -- */
 const TABS = [
+  { value: 'timezones', label: 'Time zones' },
   { value: 'overview', label: 'Overview' },
   { value: 'activity', label: 'Link activity' },
   { value: 'clicks', label: 'Click map' },
@@ -266,12 +279,21 @@ const TABS = [
 ] as const;
 type Tab = (typeof TABS)[number]['value'];
 
-const tabs = computed(() => TABS.filter(({ value }) => ['overview', 'recipients'].includes(value) || campaign.value?.clicked_count !== null));
-const reportTabs = computed(() => tabs.value.map(({ value }) => value).filter((value) => value !== 'recipients'));
+const tabs = computed(() => TABS.filter(({ value }) => {
+  if (value === 'timezones') return byTimezone.value;
+  return ['overview', 'recipients'].includes(value) || campaign.value?.clicked_count !== null;
+}));
+const reportTabs = computed(() => tabs.value.map(({ value }) => value).filter((value) => value !== 'recipients' && value !== 'timezones'));
 
 const tab = computed<Tab>({
-  // Without tracking there is little to see in the overview; open on the list.
-  get: () => tabs.value.find(({ value }) => value === route.query.tab)?.value ?? (tracked.value ? 'overview' : 'recipients'),
+  get: () => {
+    const picked = tabs.value.find(({ value }) => value === route.query.tab)?.value;
+    if (picked) return picked;
+    // While zones are still to come, they are what there is to follow.
+    if (byTimezone.value && campaign.value?.status !== 'completed') return 'timezones';
+    // Without tracking there is little to see in the overview; open on the list.
+    return tracked.value ? 'overview' : 'recipients';
+  },
   set: (value) => void router.replace({ query: { ...route.query, tab: value } }),
 });
 

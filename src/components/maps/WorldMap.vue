@@ -1,7 +1,7 @@
 <template>
   <div class="flex flex-col gap-4">
     <VisSingleContainer :data="data" class="world-map aspect-[2/1] max-h-[380px] min-h-0 w-full" role="img" :aria-label="label">
-      <VisTopoJSONMap :topojson="WorldMapTopoJSON" :area-id="(area: Area) => area.id" :area-color="(area: Area) => area.color" disable-zoom :duration="0" />
+      <VisTopoJSONMap :topojson="WorldMapTopoJSON" :area-id="(area: Area) => area.id" :area-color="(area: Area) => area.color" :events="events" disable-zoom :duration="0" />
       <VisTooltip :triggers="triggers" />
     </VisSingleContainer>
     <div class="flex flex-wrap items-center gap-x-4 gap-y-2 text-xs text-muted-foreground">
@@ -23,7 +23,10 @@ import { escapeHtml } from '@/utils/confirm';
 import { countryName } from '@/utils/country';
 import { shadeOf, shadeSteps, type CountryCount } from './countries';
 
-/** The world, each country shaded by a count. Always shown beside a CountryList, which has the numbers. */
+/**
+ * The world, each country shaded by a count. Always shown beside a CountryList,
+ * which has the numbers and is how the keyboard picks a country.
+ */
 const props = defineProps<{
   countries: CountryCount[];
   legendTitle: string;
@@ -31,6 +34,9 @@ const props = defineProps<{
   /** A count in words, for the tooltip: "12 stores clicked". */
   describe: (count: number) => string;
 }>();
+
+/** The picked country, in the text colour; null for none. Clicking picks one only where the page binds this. */
+const selected = defineModel<string | null>('selected');
 
 interface Area {
   id: string;
@@ -41,13 +47,25 @@ const steps = computed(() => shadeSteps(props.countries));
 const counts = computed(() => new Map(props.countries.map((country) => [country.code.toUpperCase(), country.stores])));
 
 const data = computed(() => ({
-  areas: props.countries.map<Area>((country) => ({ id: country.code.toUpperCase(), color: `var(--map-${shadeOf(country.stores, steps.value)})` })),
+  areas: [
+    ...props.countries.map<Area>(({ code, stores }) => ({
+      id: code.toUpperCase(),
+      color: code === selected.value ? 'var(--foreground)' : `var(--map-${shadeOf(stores, steps.value)})`,
+    })),
+    // A country with no stores can be picked too.
+    ...(selected.value && !counts.value.has(selected.value) ? [{ id: selected.value, color: 'var(--foreground)' }] : []),
+  ],
 }));
 
 const triggers = {
   [TopoJSONMap.selectors.feature]: (feature: { id: string }) =>
     `<strong>${escapeHtml(countryName(feature.id) ?? feature.id)}</strong><br>${escapeHtml(props.describe(counts.value.get(feature.id) ?? 0))}`,
 };
+
+const events = computed(() =>
+  selected.value === undefined
+    ? {}
+    : { [TopoJSONMap.selectors.feature]: { click: (feature: { id: string }) => (selected.value = selected.value === feature.id ? null : feature.id) } });
 
 const legend = computed(() => [
   { color: 'var(--map-0)', label: 'None known' },

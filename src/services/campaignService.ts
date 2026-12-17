@@ -44,6 +44,38 @@ export interface UserRef {
   name: string;
 }
 
+export type SendMode = 'now' | 'later' | 'timezones';
+
+/** What is picked under "Send or schedule". */
+export interface SendTiming {
+  send_mode: SendMode;
+  /** A clock reading, "2026-12-18T09:00": in schedule_timezone (later) or in each store's own zone (timezones). */
+  local_send_at: string | null;
+  /** The zone picked for "later"; for "timezones", the user's own. */
+  schedule_timezone: string;
+  /** For stores with no known zone; null leaves them out. */
+  fallback_timezone: string | null;
+}
+
+export type TimezoneStatus = 'waiting' | 'next' | 'sending' | 'paused' | 'done' | 'cancelled';
+
+export interface CampaignTimezone {
+  timezone: string;
+  /** The moment it is due there. */
+  at: string;
+  stores: number;
+  /** How many of the stores have no known zone and follow the fallback. */
+  unknown: number;
+  /** Missing in the preview, before there is anything to follow. */
+  status?: TimezoneStatus;
+}
+
+export interface TimezonePreview {
+  known: number;
+  unknown: number;
+  zones: CampaignTimezone[];
+}
+
 export interface Campaign {
   id: number;
   name: string;
@@ -63,7 +95,12 @@ export interface Campaign {
   error: string | null;
   created_by: UserRef | null;
   sent_by: UserRef | null;
+  /** When the server starts it; by time zone, shortly before the first zone. */
   scheduled_at: string | null;
+  send_mode: SendMode;
+  local_send_at: string | null;
+  schedule_timezone: string | null;
+  fallback_timezone: string | null;
   started_at: string | null;
   finished_at: string | null;
   created_at: string;
@@ -99,7 +136,7 @@ export type CampaignProgress = Pick<
   | 'finished_at'
 >;
 
-export interface CampaignInput {
+export interface CampaignInput extends SendTiming {
   name: string;
   subject: string | null;
   preheader: string | null;
@@ -356,9 +393,19 @@ export const campaignService = {
     return apiService.post<Campaign>(`/campaigns/${id}/cancel`);
   },
 
-  /** Send later; `at` is an ISO 8601 timestamp. */
-  schedule(id: number, at: string): Promise<ApiResponse<Campaign>> {
-    return apiService.post<Campaign>(`/campaigns/${id}/schedule`, { scheduled_at: at });
+  /** Send later, or by time zone. */
+  schedule(id: number, timing: SendTiming): Promise<ApiResponse<Campaign>> {
+    return apiService.post<Campaign>(`/campaigns/${id}/schedule`, timing);
+  },
+
+  /** Which time zones an unsaved audience covers, and when each is due. */
+  timezonePreview(data: { audience: CampaignAudience; local_send_at: string; fallback_timezone: string | null }): Promise<ApiResponse<TimezonePreview>> {
+    return apiService.post<TimezonePreview>('/campaigns/timezone-preview', data);
+  },
+
+  /** Of a scheduled or started campaign sent by time zone. */
+  timezones(id: number): Promise<ApiResponse<{ zones: CampaignTimezone[] }>> {
+    return apiService.get<{ zones: CampaignTimezone[] }>(`/campaigns/${id}/timezones`);
   },
 
   /** Back to a draft. */
