@@ -184,6 +184,12 @@ const routes = [
         meta: { permission: 'campaigns.view' }
       },
       {
+        path: 'campaigns/:id(\\d+)/sends/:sendId(\\d+)/edit',
+        name: 'campaign-new-installs-email',
+        component: () => import('@/views/campaigns/NewInstallsEmailPage.vue'),
+        meta: { permission: 'campaigns.manage' }
+      },
+      {
         path: 'campaigns/suppressions',
         name: 'campaign-suppressions',
         component: () => import('@/views/campaigns/SuppressionsPage.vue'),

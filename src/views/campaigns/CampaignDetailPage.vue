@@ -44,6 +44,10 @@
               Cancel
             </Button>
           </template>
+          <Button v-if="canSend && campaign.status === 'completed' && installs && !installs.settings" variant="outline" :disabled="!!busy" @click="installsOpen = true">
+            <Store />
+            Send to new installs
+          </Button>
           <Button v-if="campaign.status === 'draft' && canManage" @click="router.push({ name: 'campaign-edit', params: { id: campaign.id } })">
             <Pencil />
             Edit
@@ -68,7 +72,9 @@
       </AppAlert>
       <AppAlert v-else-if="campaign.status === 'scheduled' && campaign.scheduled_at" tone="info" title="Scheduled" class="mb-6">
         Goes out {{ goesOutText(campaign) }}. The first email leaves {{ formatRelative(campaign.scheduled_at) }}, and it goes to
-        whoever is in the audience then. To change it, unschedule it first.
+        whoever is in the audience then.
+        <template v-if="campaign.new_installs">After that, each new store gets it {{ afterInstalling(campaign.new_installs) }}{{ untilText(campaign.new_installs) }}.</template>
+        To change it, unschedule it first.
       </AppAlert>
       <AppAlert v-else-if="campaign.status === 'sending' && byTimezone" tone="info" title="Sending by time zone" class="mb-6">
         Each store gets it at its own local time, so this can take about a day. You can pause or cancel between time zones.
@@ -148,7 +154,43 @@
         <TabsContent value="recipients">
           <CampaignRecipients ref="recipientsTable" :campaign="campaign" />
         </TabsContent>
+
+        <TabsContent v-if="hasInstallsTab" value="installs">
+          <CampaignNewInstalls
+            v-if="installs"
+            :data="installs"
+            :can-send="canSend"
+            :can-manage="canManage"
+            :busy="!!installsBusy"
+            @open="installsOpen = true"
+            @turn-off="turnOff"
+            @edit-draft="editInstallsEmail"
+            @discard-draft="discardInstallsEmail"
+            @view-email="(version) => (viewing = version)"
+            @control="controlSend"
+          />
+          <div v-else class="flex justify-center py-20">
+            <Spinner v-if="!installsFailed" class="size-6" />
+            <div v-else class="flex flex-col items-center gap-4 text-sm text-muted-foreground">
+              The new installs could not be loaded.
+              <Button variant="outline" size="sm" @click="loadInstalls">Try again</Button>
+            </div>
+          </div>
+        </TabsContent>
       </Tabs>
+
+      <SendToNewInstallsDialog
+        v-if="installs"
+        v-model:open="installsOpen"
+        :data="installs"
+        :audience="campaign.audience"
+        :can-edit="canManage"
+        :busy="installsBusy === 'other' ? null : installsBusy"
+        @once="sendOnce"
+        @edit="editInstallsEmail"
+        @auto="automate"
+      />
+      <SentEmailDialog v-model="viewing" :campaign-id="campaign.id" :note="viewingNote" />
     </template>
   </div>
 </template>
@@ -156,7 +198,7 @@
 <script setup lang="ts">
 import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
-import { ArrowLeft, Ban, CalendarX2, Copy, Pause, Pencil, Play, RotateCcw } from '@lucide/vue';
+import { ArrowLeft, Ban, CalendarX2, Copy, Pause, Pencil, Play, RotateCcw, Store } from '@lucide/vue';
 import { cn } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
@@ -164,6 +206,7 @@ import { Spinner } from '@/components/ui/spinner';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import AppAlert from '@/components/common/AppAlert.vue';
 import PageHeader from '@/components/common/PageHeader.vue';
+import CampaignNewInstalls from '@/components/campaigns/CampaignNewInstalls.vue';
 import CampaignOverview from '@/components/campaigns/CampaignOverview.vue';
 import CampaignProgress from '@/components/campaigns/CampaignProgress.vue';
 import CampaignRecipients from '@/components/campaigns/CampaignRecipients.vue';
@@ -172,9 +215,20 @@ import CampaignTimezones from '@/components/campaigns/CampaignTimezones.vue';
 import ClickMap from '@/components/campaigns/ClickMap.vue';
 import LinkActivityLog from '@/components/campaigns/LinkActivityLog.vue';
 import LinkTable from '@/components/campaigns/LinkTable.vue';
+import SendToNewInstallsDialog from '@/components/campaigns/SendToNewInstallsDialog.vue';
+import SentEmailDialog from '@/components/campaigns/SentEmailDialog.vue';
 import { formatCount, isInFlight, percentOf, plural, progressPercent, providerName } from '@/components/campaigns/campaignMeta';
+import { afterInstalling, untilText, versionLabel } from '@/components/campaigns/newInstalls';
 import { goesOutText } from '@/components/campaigns/sendTiming';
-import { campaignService, type Campaign, type CampaignProgress as Progress, type CampaignReport } from '@/services/campaignService';
+import {
+  campaignService,
+  type Campaign,
+  type CampaignNewInstalls as NewInstalls,
+  type CampaignProgress as Progress,
+  type CampaignReport,
+  type CampaignSend,
+  type NewInstallSettings,
+} from '@/services/campaignService';
 import { useAuthStore } from '@/stores/auth';
 import { confirmDialog } from '@/utils/confirm';
 import { formatDateTime, formatRelative } from '@/utils/date';
@@ -268,6 +322,119 @@ const loadReport = async () => {
   }
 };
 
+/* -- New installs -- */
+const installs = ref<NewInstalls | null>(null);
+const installsFailed = ref(false);
+const installsOpen = ref(false);
+const installsBusy = ref<'once' | 'auto' | 'edit' | 'other' | null>(null);
+/** The version shown under "View email". */
+const viewing = ref<number | null>(null);
+const viewingNote = computed(() => versionLabel(installs.value?.versions.find(({ id: version }) => version === viewing.value)));
+
+// Nothing to follow before the first send is done, unless it was asked for in Review.
+const hasInstallsTab = computed(() => !!campaign.value && !notStarted.value && (campaign.value.status === 'completed' || !!campaign.value.new_installs));
+
+let installsTimer: number | undefined;
+const loadInstalls = async () => {
+  window.clearTimeout(installsTimer);
+  if (!hasInstallsTab.value) return;
+  try {
+    const { data } = await campaignService.newInstalls(id);
+    installs.value = data;
+    installsFailed.value = false;
+  } catch {
+    installsFailed.value = !installs.value;
+  }
+  // The campaign's own status says nothing about a later send, so look again until it is done.
+  if (installs.value?.sends.some(({ kind, status }) => kind === 'once' && ['preparing', 'sending'].includes(status))) {
+    installsTimer = window.setTimeout(() => Promise.all([load({ quiet: true }), loadInstalls()]), POLL_MS);
+  }
+};
+
+/** Run something on the new installs, then show where things stand. */
+const onInstalls = async (action: NonNullable<typeof installsBusy.value>, call: () => Promise<{ message?: string }>, done?: string) => {
+  installsBusy.value = action;
+  try {
+    const response = await call();
+    toast.success(done ?? response.message ?? 'Done');
+    installsOpen.value = false;
+  } catch (error) {
+    toast.error('Could not do that', { description: errorMessage(error, 'Please try again.') });
+  } finally {
+    await Promise.all([load({ quiet: true }), loadInstalls()]);
+    installsBusy.value = null;
+    recipientsTable.value?.refresh();
+  }
+};
+
+const showInstalls = () => {
+  tab.value = 'installs';
+};
+
+const sendOnce = async () => {
+  await onInstalls('once', () => campaignService.sendToNewInstalls(id));
+  if (!installsOpen.value) showInstalls();
+};
+
+const automate = async (settings: NewInstallSettings & { version_id: number | null; send_to_joined: boolean }) => {
+  const turningOn = !installs.value?.settings;
+  await onInstalls('auto', () => campaignService.automate(id, settings), turningOn ? 'Turned on' : 'Saved');
+  if (!installsOpen.value) showInstalls();
+};
+
+const turnOff = async () => {
+  const { confirmed } = await confirmDialog({
+    title: 'Stop sending to new installs?',
+    description: 'Stores that install from now on do not get this campaign, and those still waiting are dropped. You can turn it on again later.',
+    confirmText: 'Turn off',
+    cancelText: 'Keep it on',
+    destructive: true,
+  });
+  if (confirmed) await onInstalls('other', () => campaignService.stopAutomation(id), 'Turned off');
+};
+
+const editInstallsEmail = async () => {
+  installsBusy.value = 'edit';
+  try {
+    const { data } = await campaignService.openNewInstallsDraft(id);
+    installsOpen.value = false;
+    // Let the dialog close first: leaving mid-animation could blank the next page.
+    await nextTick();
+    router.push({ name: 'campaign-new-installs-email', params: { id, sendId: data.id } });
+  } catch (error) {
+    toast.error('Could not open the email', { description: errorMessage(error, 'Please try again.') });
+  } finally {
+    installsBusy.value = null;
+  }
+};
+
+const discardInstallsEmail = async () => {
+  const draft = installs.value?.draft;
+  if (!draft) return;
+  const { confirmed } = await confirmDialog({
+    title: 'Discard this email?',
+    description: 'Nothing has been sent to the new stores. The email the first stores got stays as it is.',
+    confirmText: 'Discard',
+    cancelText: 'Keep it',
+    destructive: true,
+  });
+  if (confirmed) await onInstalls('other', () => campaignService.discardNewInstallsDraft(id, draft.id));
+};
+
+const controlSend = async (send: CampaignSend, action: 'pause' | 'resume' | 'cancel' | 'retry-failed') => {
+  if (action === 'cancel') {
+    const { confirmed } = await confirmDialog({
+      title: 'Cancel this send?',
+      description: 'The stores that have not got it yet count as new installs again. Emails already sent stay sent.',
+      confirmText: 'Cancel send',
+      cancelText: 'Keep sending',
+      destructive: true,
+    });
+    if (!confirmed) return;
+  }
+  await onInstalls('other', () => campaignService.controlSend(id, send.id, action));
+};
+
 /* -- Tabs; the open one is in the address, so Back and Reload keep it -- */
 const TABS = [
   { value: 'timezones', label: 'Time zones' },
@@ -276,14 +443,16 @@ const TABS = [
   { value: 'clicks', label: 'Click map' },
   { value: 'locations', label: 'Locations' },
   { value: 'recipients', label: 'Recipients' },
+  { value: 'installs', label: 'New installs' },
 ] as const;
 type Tab = (typeof TABS)[number]['value'];
 
 const tabs = computed(() => TABS.filter(({ value }) => {
   if (value === 'timezones') return byTimezone.value;
+  if (value === 'installs') return hasInstallsTab.value;
   return ['overview', 'recipients'].includes(value) || campaign.value?.clicked_count !== null;
 }));
-const reportTabs = computed(() => tabs.value.map(({ value }) => value).filter((value) => value !== 'recipients' && value !== 'timezones'));
+const reportTabs = computed(() => tabs.value.map(({ value }) => value).filter((value) => !['recipients', 'timezones', 'installs'].includes(value)));
 
 const tab = computed<Tab>({
   get: () => {
@@ -342,11 +511,16 @@ const schedulePoll = () => {
 };
 
 watch(() => campaign.value?.status, schedulePoll);
+// Offered, or different, once the first send has finished.
+watch(() => [campaign.value?.status, !!campaign.value?.new_installs], loadInstalls);
 
 // Clicks and opens keep coming long after the sending is done.
 const REPORT_MS = 30_000;
 const reportTimer = window.setInterval(() => {
-  if (tracked.value && !document.hidden) loadReport();
+  if (document.hidden) return;
+  if (tracked.value) loadReport();
+  // Stores come due, and join, without anything happening on this page.
+  if (tab.value === 'installs' && installs.value) loadInstalls();
 }, REPORT_MS);
 
 /* -- Live progress (CampaignProgressUpdated over Reverb) -- */
@@ -363,6 +537,7 @@ const onProgress = (event: { campaign: Progress }) => {
   recipientsTimer = window.setTimeout(() => {
     recipientsTable.value?.refresh();
     loadReport();
+    if (tab.value === 'installs') loadInstalls();
   }, 1000);
   // retryable_count is not in the event; fetch it once the campaign settles.
   if (['completed', 'paused'].includes(event.campaign.status)) load({ quiet: true });
@@ -372,6 +547,7 @@ onBeforeUnmount(() => {
   window.clearTimeout(pollTimer);
   window.clearInterval(reportTimer);
   window.clearTimeout(recipientsTimer);
+  window.clearTimeout(installsTimer);
   echo.leave(channel);
 });
 

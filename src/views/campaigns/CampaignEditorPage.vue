@@ -24,7 +24,13 @@
       <!-- 1. Content -->
       <TabsContent value="content" class="flex flex-wrap items-start gap-6">
         <Card class="min-w-0 flex-[999_1_32rem] gap-0 p-6">
-          <FieldGroup>
+          <EmailContentFields
+            :model-value="form"
+            :errors="errors"
+            :initial-json="initialJson"
+            :ai-available="audienceOptions?.ai_available"
+            :app-ids="form.audience.apps.map((app) => app.app_id)"
+          >
             <Field :data-invalid="!!errors.name || undefined">
               <FieldLabel for="campaign-name">Campaign name</FieldLabel>
               <Input id="campaign-name" v-model="form.name" maxlength="160" placeholder="e.g. Winter upgrade offer" :aria-invalid="!!errors.name" />
@@ -32,74 +38,7 @@
               <FieldError v-if="errors.name">{{ errors.name }}</FieldError>
             </Field>
 
-            <Field :data-invalid="!!errors.subject || undefined">
-              <div class="flex items-center gap-2">
-                <FieldLabel for="campaign-subject">Subject</FieldLabel>
-                <span class="flex-1" />
-                <VariablePicker :with-links="false" @pick="(text) => insertInto('subject', text)" />
-              </div>
-              <Input id="campaign-subject" v-model="form.subject" maxlength="255" placeholder="e.g. {{store_name}}, a gift for the holidays" :aria-invalid="!!errors.subject" />
-              <FieldError v-if="errors.subject">{{ errors.subject }}</FieldError>
-            </Field>
-
-            <Field :data-invalid="!!errors.preheader || undefined">
-              <div class="flex items-center gap-2">
-                <FieldLabel for="campaign-preheader">Preview text</FieldLabel>
-                <span class="text-sm text-muted-foreground">optional</span>
-                <span class="flex-1" />
-                <VariablePicker :with-links="false" @pick="(text) => insertInto('preheader', text)" />
-              </div>
-              <Input id="campaign-preheader" v-model="form.preheader" maxlength="255" placeholder="Shown after the subject in most inboxes" />
-              <FieldError v-if="errors.preheader">{{ errors.preheader }}</FieldError>
-            </Field>
-
-            <Field :data-invalid="!!errors.body_html || undefined">
-              <div class="flex items-center gap-2">
-                <FieldLabel>Body</FieldLabel>
-                <span class="flex-1" />
-                <Button v-if="audienceOptions?.ai_available" variant="ghost" size="sm" @click="aiOpen = true">
-                  <Sparkles />
-                  Write with AI
-                </Button>
-                <VariablePicker @pick="(text) => bodyEditor?.insertText(text)" />
-              </div>
-              <RichTextEditor
-                ref="bodyEditor"
-                v-model="form.body_html"
-                :json="initialJson"
-                placeholder="Write the email. Variables like {{store_name}} are filled in for each store."
-                aria-label="Body"
-                :invalid="!!errors.body_html"
-                :upload-image="campaignService.uploadBodyImage"
-                @update:json="(json) => (form.body_json = json)"
-              />
-              <FieldDescription>An unsubscribe link and the footer are added to every email automatically.</FieldDescription>
-              <AiDraftDialog
-                v-model:open="aiOpen"
-                :app-ids="form.audience.apps.map((app) => app.app_id)"
-                :replaces="!!form.subject.trim() || !!form.preheader.trim() || !bodyIsEmpty"
-                @apply="applyAiDraft"
-              />
-              <FieldError v-if="errors.body_html">{{ errors.body_html }}</FieldError>
-            </Field>
-
-            <FieldSet class="gap-3">
-              <FieldLegend variant="label">Sender</FieldLegend>
-              <FieldDescription>Optional. Left empty, the active email provider's sender name and reply-to are used.</FieldDescription>
-              <div class="grid gap-4 sm:grid-cols-2">
-                <Field :data-invalid="!!errors.from_name || undefined">
-                  <FieldLabel for="campaign-from-name">From name</FieldLabel>
-                  <Input id="campaign-from-name" v-model="form.from_name" maxlength="100" placeholder="e.g. The Upsell Pro team" />
-                  <FieldError v-if="errors.from_name">{{ errors.from_name }}</FieldError>
-                </Field>
-                <Field :data-invalid="!!errors.reply_to || undefined">
-                  <FieldLabel for="campaign-reply-to">Reply-to address</FieldLabel>
-                  <Input id="campaign-reply-to" v-model="form.reply_to" type="email" maxlength="255" placeholder="support@example.com" />
-                  <FieldError v-if="errors.reply_to">{{ errors.reply_to }}</FieldError>
-                </Field>
-              </div>
-            </FieldSet>
-          </FieldGroup>
+          </EmailContentFields>
 
           <StepFooter :busy="busy" :saving="busyAction === 'save'" next-label="Audience" @save="saveDraft" @next="step = 'audience'" />
         </Card>
@@ -128,28 +67,9 @@
 
           <TrackingSettings v-if="form.tracking" v-model="form.tracking" :campaign-name="form.name" :body-html="form.body_html" />
 
-          <Card class="gap-0 p-6">
-            <FieldSet class="gap-3">
-              <FieldLegend variant="label">Send a test</FieldLegend>
-              <FieldDescription>
-                Goes out now to up to five addresses, rendered for a store in the audience and marked [Test]. Nobody else gets it.
-              </FieldDescription>
-              <div class="flex flex-wrap gap-2">
-                <Input
-                  v-model="testEmails"
-                  class="min-w-0 flex-[1_1_16rem]"
-                  placeholder="you@example.com, teammate@example.com"
-                  aria-label="Test addresses"
-                  :disabled="!canSend"
-                />
-                <Button variant="outline" :disabled="busy || !canSend || !testEmails.trim() || !hasContent" @click="sendTest">
-                  <Spinner v-if="busyAction === 'test'" />
-                  <FlaskConical v-else />
-                  Send test
-                </Button>
-              </div>
-            </FieldSet>
-          </Card>
+          <NewInstallsCard v-model="form.new_installs" :audience="form.audience" :error="errors.new_installs" />
+
+          <SendTestCard v-model="testEmails" :can-send="canSend" :sending="busyAction === 'test'" :disabled="busy || !hasContent" @send="sendTest" />
 
           <AppAlert v-if="!canSend" tone="neutral" title="Sending needs the Campaigns Send permission">
             You can write and save this draft. Someone with permission to send can review and send it.
@@ -205,32 +125,34 @@
 </template>
 
 <script setup lang="ts">
-import { computed, defineComponent, h, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
+import { capitalize, computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
-import { ArrowLeft, ArrowRight, CalendarClock, FlaskConical, Send, Sparkles } from '@lucide/vue';
+import { ArrowLeft, CalendarClock, Send } from '@lucide/vue';
 import { cn } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
-import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel, FieldLegend, FieldSet } from '@/components/ui/field';
+import { Field, FieldDescription, FieldError, FieldLabel } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
 import { Spinner } from '@/components/ui/spinner';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import AppAlert from '@/components/common/AppAlert.vue';
 import PageHeader from '@/components/common/PageHeader.vue';
-import RichTextEditor from '@/components/common/RichTextEditor.vue';
-import AiDraftDialog from '@/components/campaigns/AiDraftDialog.vue';
 import AudienceBuilder from '@/components/campaigns/AudienceBuilder.vue';
 import AudienceFunnel from '@/components/campaigns/AudienceFunnel.vue';
 import CampaignStatusBadge from '@/components/campaigns/CampaignStatusBadge.vue';
+import EmailContentFields from '@/components/campaigns/EmailContentFields.vue';
 import EmailPreviewFrame from '@/components/campaigns/EmailPreviewFrame.vue';
+import NewInstallsCard from '@/components/campaigns/NewInstallsCard.vue';
 import SendOptions from '@/components/campaigns/SendOptions.vue';
+import SendTestCard from '@/components/campaigns/SendTestCard.vue';
+import StepFooter from '@/components/campaigns/StepFooter.vue';
 import TrackingSettings from '@/components/campaigns/TrackingSettings.vue';
-import VariablePicker from '@/components/campaigns/VariablePicker.vue';
 import { emptyAudience, plural } from '@/components/campaigns/campaignMeta';
+import { contentPayload, emptyContent, isEmptyBody, parseEmails, toContentForm } from '@/components/campaigns/emailContent';
+import { afterInstalling, newInstallsIncomplete, newInstallsProblem, untilText } from '@/components/campaigns/newInstalls';
 import { goesOutText, sendNowTiming, timingProblem } from '@/components/campaigns/sendTiming';
 import {
   campaignService,
-  type AiDraft,
   type AudienceOptions,
   type AudiencePreview,
   type Campaign,
@@ -238,9 +160,10 @@ import {
   type CampaignInput,
   type CampaignSettings,
   type CampaignTracking,
-  type RenderedEmail,
+  type NewInstallSettings,
 } from '@/services/campaignService';
 import type { ApiError } from '@/config/api';
+import { useEmailPreview } from '@/composables/useEmailPreview';
 import { useLeaveGuard } from '@/composables/useLeaveGuard';
 import { useAuthStore } from '@/stores/auth';
 import { confirmDialog } from '@/utils/confirm';
@@ -254,23 +177,6 @@ const STEPS = [
   { value: 'audience', label: 'Audience' },
   { value: 'review', label: 'Review & send' },
 ] as const;
-
-/** Save draft on the left, the next step on the right: the foot of steps 1 and 2. */
-const StepFooter = defineComponent({
-  props: { busy: Boolean, saving: Boolean, nextLabel: { type: String, required: true } },
-  emits: ['save', 'next'],
-  setup(props, { emit }) {
-    return () =>
-      h('div', { class: 'mt-8 flex flex-wrap items-center gap-2 border-t pt-6' }, [
-        h(Button, { variant: 'outline', disabled: props.busy, onClick: () => emit('save') }, () => [
-          props.saving ? h(Spinner) : null,
-          'Save draft',
-        ]),
-        h('span', { class: 'flex-1' }),
-        h(Button, { onClick: () => emit('next') }, () => [props.nextLabel, h(ArrowRight)]),
-      ]);
-  },
-});
 
 const route = useRoute();
 const router = useRouter();
@@ -286,22 +192,17 @@ const busyAction = ref<'save' | 'test' | 'send' | 'schedule' | null>(null);
 const busy = computed(() => busyAction.value !== null);
 const leaving = ref(false);
 
-const bodyEditor = ref<InstanceType<typeof RichTextEditor> | null>(null);
 const initialJson = ref<Record<string, unknown> | null>(null);
 const audienceOptions = ref<AudienceOptions | null>(null);
 
 const form = reactive({
   name: '',
-  subject: '',
-  preheader: '',
-  from_name: '',
-  reply_to: '',
-  body_html: '',
-  body_json: null as Record<string, unknown> | null,
+  ...emptyContent(),
   audience: emptyAudience() as CampaignAudience,
   // Null until the server says what a new campaign starts with.
   tracking: null as CampaignTracking | null,
   timing: sendNowTiming(),
+  new_installs: null as NewInstallSettings | null,
 });
 
 const errors = reactive<Record<string, string>>({});
@@ -309,7 +210,7 @@ const errors = reactive<Record<string, string>>({});
 const testEmails = ref(authStore.user?.email ?? '');
 
 /* -- Derived -- */
-const bodyIsEmpty = computed(() => !form.body_html.replace(/<(?!img)[^>]*>/g, '').trim());
+const bodyIsEmpty = computed(() => isEmptyBody(form.body_html));
 // A test needs only something to show; without apps it renders for a sample store.
 const hasContent = computed(() => !!form.subject.trim() && !bodyIsEmpty.value);
 const missing = computed(() => {
@@ -359,6 +260,11 @@ const summary = computed(() => [
     value: funnel.value ? plural(funnel.value.will_receive, 'store') : '',
     empty: funnelFailed.value ? 'Could not count' : 'Counting…',
   },
+  {
+    label: 'New installs',
+    value: form.new_installs && !newInstallsProblem(form.new_installs) ? capitalize(afterInstalling(form.new_installs) + untilText(form.new_installs)) : '',
+    empty: form.new_installs ? 'Not set' : 'Not included',
+  },
 ]);
 
 /* -- Postal address, shared by every campaign -- */
@@ -399,19 +305,6 @@ const addressWarning = () =>
     ? ' The footer has no postal address, which anti-spam laws require.'
     : '';
 
-/** Insert at the cursor of a plain text field. */
-const insertInto = (field: 'subject' | 'preheader', text: string) => {
-  const input = document.getElementById(`campaign-${field}`) as HTMLInputElement | null;
-  const value = form[field];
-  const start = input?.selectionStart ?? value.length;
-  const end = input?.selectionEnd ?? value.length;
-  form[field] = value.slice(0, start) + text + value.slice(end);
-  requestAnimationFrame(() => {
-    input?.focus();
-    input?.setSelectionRange(start + text.length, start + text.length);
-  });
-};
-
 /* -- Audience counter -- */
 const funnel = ref<AudiencePreview | null>(null);
 const funnelLoading = ref(false);
@@ -444,46 +337,10 @@ const refreshFunnel = () => {
 };
 
 /* -- Rendered preview (server-side, exactly as sent) -- */
-const rendered = ref<RenderedEmail | null>(null);
-const renderLoading = ref(false);
-let renderTimer: number | undefined;
-let renderRequest = 0;
+const { rendered, loading: renderLoading, sampleLabel, refresh: refreshRender } = useEmailPreview(() => form);
 
-const sampleLabel = computed(() => {
-  const sample = rendered.value?.sample;
-  return sample ? `As ${sample.store_name} (${sample.email})` : 'As a sample store';
-});
-
-const refreshRender = () => {
-  window.clearTimeout(renderTimer);
-  renderTimer = window.setTimeout(async () => {
-    const current = ++renderRequest;
-    renderLoading.value = true;
-    try {
-      const { data } = await campaignService.preview({
-        subject: form.subject,
-        preheader: form.preheader || null,
-        body_html: form.body_html,
-        audience: form.audience,
-      });
-      if (current === renderRequest) rendered.value = data;
-    } catch {
-      // The last good preview stays; the editor itself is unaffected.
-    } finally {
-      if (current === renderRequest) renderLoading.value = false;
-    }
-  }, 600);
-};
-
-watch(() => JSON.stringify(form.audience), () => {
-  refreshFunnel();
-  refreshRender();
-});
-watch(() => [form.subject, form.preheader, form.body_html], refreshRender);
-onBeforeUnmount(() => {
-  window.clearTimeout(funnelTimer);
-  window.clearTimeout(renderTimer);
-});
+watch(() => JSON.stringify(form.audience), refreshFunnel);
+onBeforeUnmount(() => window.clearTimeout(funnelTimer));
 
 /* -- Dirty tracking -- */
 const snapshot = () => JSON.stringify({ ...form, body_json: null });
@@ -498,14 +355,10 @@ useLeaveGuard(dirty, {
 /* -- Saving -- */
 const payload = (): CampaignInput => ({
   name: form.name.trim(),
-  subject: form.subject.trim() || null,
-  preheader: form.preheader.trim() || null,
-  from_name: form.from_name.trim() || null,
-  reply_to: form.reply_to.trim() || null,
-  body_html: form.body_html || null,
-  body_json: form.body_json,
+  ...contentPayload(form),
   audience: form.audience,
   tracking: form.tracking ?? undefined,
+  new_installs: form.new_installs,
   ...form.timing,
 });
 
@@ -516,12 +369,13 @@ const showErrors = (error: unknown) => {
   const apiErrors = (error as ApiError).errors;
   if (!apiErrors) return;
   for (const [key, messages] of Object.entries(apiErrors)) {
-    errors[key.startsWith('audience') ? 'audience' : key] = messages[0] ?? '';
+    const card = ['audience', 'new_installs'].find((name) => key.startsWith(name));
+    errors[card ?? key] = messages[0] ?? '';
   }
   // Show the step that holds the first problem.
   step.value = errors.name || errors.subject || errors.preheader || errors.body_html || errors.from_name || errors.reply_to
     ? 'content'
-    : errors.audience ? 'audience' : step.value;
+    : errors.audience ? 'audience' : errors.new_installs ? 'review' : step.value;
 };
 
 /** Create or update; false (with errors shown) when it failed. */
@@ -530,6 +384,11 @@ const save = async (): Promise<boolean> => {
     clearErrors();
     errors.name = 'Give the campaign a name.';
     step.value = 'content';
+    return false;
+  }
+  if (form.new_installs && newInstallsIncomplete(form.new_installs)) {
+    step.value = 'review';
+    toast.error(newInstallsProblem(form.new_installs)!);
     return false;
   }
 
@@ -564,7 +423,7 @@ const saveDraft = () => run('save', async () => {
 });
 
 const sendTest = () => run('test', async () => {
-  const emails = testEmails.value.split(/[\s,;]+/).map((email) => email.trim()).filter(Boolean);
+  const emails = parseEmails(testEmails.value);
   if (!(await save()) || id.value === null) return;
   try {
     const response = await campaignService.sendTest(id.value, emails);
@@ -574,7 +433,19 @@ const sendTest = () => run('test', async () => {
   }
 });
 
+/** Checked on click, not only while typing: a day may have passed since. */
+const newInstallsBlocked = (): boolean => {
+  const problem = form.new_installs && newInstallsProblem(form.new_installs);
+  if (problem) toast.error('New installs', { description: problem });
+  return !!problem;
+};
+
+/** Added to the Send and Schedule questions. */
+const newInstallsText = () =>
+  form.new_installs ? ` After that, each new store gets it ${afterInstalling(form.new_installs)}${untilText(form.new_installs)}.` : '';
+
 const sendNow = async () => {
+  if (newInstallsBlocked()) return;
   window.clearTimeout(funnelTimer);
   const counted = await fetchFunnel();
   if (!counted) {
@@ -591,6 +462,7 @@ const sendNow = async () => {
     description:
       `“${form.subject.trim()}” goes out now to ${plural(counted.will_receive, 'email address', 'email addresses')}, in the background. `
       + 'You can pause or cancel it while it sends, but emails already sent cannot be taken back.'
+      + newInstallsText()
       + addressWarning(),
     confirmText: `Send to ${plural(counted.will_receive, 'store')}`,
   });
@@ -609,25 +481,6 @@ const sendNow = async () => {
   });
 };
 
-/* -- Write with AI -- */
-const aiOpen = ref(false);
-
-const applyAiDraft = (draft: AiDraft) => {
-  const before = { subject: form.subject, preheader: form.preheader, body_html: form.body_html, body_json: form.body_json };
-  form.subject = draft.subject;
-  form.preheader = draft.preheader;
-  form.body_html = draft.body_html;
-  // The editor's saved document no longer matches; reopen from the HTML.
-  form.body_json = null;
-  toast.success('Draft written', {
-    description: 'Check it over, especially links and facts, before sending.',
-    action: {
-      label: 'Undo',
-      onClick: () => Object.assign(form, before),
-    },
-  });
-};
-
 /* -- Send later, or by time zone -- */
 /**
  * Asked in the app-wide dialog, like Send now: a dialog owned by this page
@@ -641,6 +494,7 @@ const schedule = async () => {
     toast.error(problem);
     return;
   }
+  if (newInstallsBlocked()) return;
 
   window.clearTimeout(funnelTimer);
   const counted = await fetchFunnel();
@@ -663,7 +517,7 @@ const schedule = async () => {
 
   const { confirmed } = await confirmDialog({
     title: question.title,
-    description: `${question.description}It can't be edited while scheduled; unschedule it first.${addressWarning()}`,
+    description: `${question.description}It can't be edited while scheduled; unschedule it first.${newInstallsText()}${addressWarning()}`,
     confirmText: 'Schedule',
   });
   if (!confirmed) return;
@@ -712,12 +566,8 @@ const timezoneQuestion = async (): Promise<{ title: string; description: string 
 const fill = (data: Campaign) => {
   initialJson.value = data.body_json ?? null;
   form.name = data.name;
-  form.subject = data.subject ?? '';
-  form.preheader = data.preheader ?? '';
-  form.from_name = data.from_name ?? '';
-  form.reply_to = data.reply_to ?? '';
-  form.body_html = data.body_html ?? '';
-  form.body_json = data.body_json ?? null;
+  Object.assign(form, toContentForm(data));
+  form.new_installs = data.new_installs;
   form.audience = { ...emptyAudience(), ...(data.audience ?? {}) };
   form.tracking = data.tracking ?? form.tracking;
   form.timing = data.send_mode === 'now'

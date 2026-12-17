@@ -71,7 +71,10 @@
                 </RouterLink>
                 <span v-if="item.subject" class="block truncate text-xs text-muted-foreground">{{ item.subject }}</span>
               </TableCell>
-              <TableCell class="px-6 py-4"><CampaignStatusBadge :status="item.status" /></TableCell>
+              <TableCell class="px-6 py-4">
+                <CampaignStatusBadge :status="item.status" />
+                <span v-if="item.new_installs && item.status !== 'draft'" class="mt-1 block text-xs whitespace-nowrap text-muted-foreground">New installs: on</span>
+              </TableCell>
               <TableCell class="px-6 py-4 tabular-nums">{{ notStarted(item) ? '—' : formatCount(item.total_recipients) }}</TableCell>
               <TableCell class="px-6 py-4">
                 <CampaignProgress :campaign="item" />

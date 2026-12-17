@@ -44,6 +44,87 @@ export interface UserRef {
   name: string;
 }
 
+/** The parts of an email that can be written. */
+export interface EmailContent {
+  subject: string | null;
+  preheader: string | null;
+  from_name: string | null;
+  reply_to: string | null;
+  body_html: string | null;
+  body_json: Record<string, unknown> | null;
+}
+
+/** Sending to stores that install later: how long after, and until when. */
+export interface NewInstallSettings {
+  delay: number;
+  unit: 'hours' | 'days' | 'weeks';
+  /** The last day, "2027-01-31", in `timezone`; null goes on until it is turned off. */
+  stop_on: string | null;
+  timezone: string;
+}
+
+export type SendKind = 'first' | 'once' | 'automatic';
+export type SendStatus = 'preparing' | 'sending' | 'paused' | 'completed' | 'cancelled' | 'failed' | 'active' | 'off';
+
+/** One round of sending a campaign. */
+export interface CampaignSend {
+  id: number;
+  kind: SendKind;
+  status: SendStatus;
+  version_id: number;
+  installed_after: string | null;
+  started_at: string;
+  finished_at: string | null;
+  total_recipients: number;
+  sent_count: number;
+  failed_count: number;
+  skipped_count: number;
+  bounced_count: number;
+  error: string | null;
+  retryable_count: number;
+}
+
+/** An email stores have got: as first sent, or edited for new installs. */
+export interface SentVersion {
+  id: number;
+  edited: boolean;
+  at: string;
+}
+
+/** The New installs tab. */
+export interface CampaignNewInstalls {
+  /** When the first send's list was made; null before that. */
+  since: string | null;
+  /** Stores that would get it if it were sent now. */
+  joined: number;
+  can_send_once: boolean;
+  /** The apps in the audience, by name. */
+  apps: string[];
+  /** Null: off. */
+  settings: NewInstallSettings | null;
+  /** Null until the first send has completed. */
+  active: { send_id: number; version_id: number; installed_after: string } | null;
+  /** An edited email that has not been sent. */
+  draft: { id: number; edited: boolean; updated_at: string } | null;
+  versions: SentVersion[];
+  sends: CampaignSend[];
+  waiting_count: number;
+  /** The next ones due. */
+  waiting: { installation_id: number; store_name: string | null; email: string; installed_at: string; due_at: string }[];
+  latest: { id: number; store_name: string | null; email: string; installed_at: string | null; status: RecipientStatus; error: string | null; sent_at: string | null }[];
+}
+
+/** The email of a send to new installs while it is edited. */
+export interface NewInstallsDraft extends EmailContent {
+  id: number;
+  campaign: { id: number; name: string; audience: CampaignAudience };
+  first_version_id: number;
+  first_stores: number;
+  since: string;
+  joined: number;
+  edited: boolean;
+}
+
 export type SendMode = 'now' | 'later' | 'timezones';
 
 /** What is picked under "Send or schedule". */
@@ -101,6 +182,8 @@ export interface Campaign {
   local_send_at: string | null;
   schedule_timezone: string | null;
   fallback_timezone: string | null;
+  /** Also sent to stores that install later; null is off. */
+  new_installs: NewInstallSettings | null;
   started_at: string | null;
   finished_at: string | null;
   created_at: string;
@@ -136,15 +219,10 @@ export type CampaignProgress = Pick<
   | 'finished_at'
 >;
 
-export interface CampaignInput extends SendTiming {
+export interface CampaignInput extends SendTiming, EmailContent {
   name: string;
-  subject: string | null;
-  preheader: string | null;
-  from_name: string | null;
-  reply_to: string | null;
-  body_html: string | null;
-  body_json: Record<string, unknown> | null;
   audience: CampaignAudience;
+  new_installs: NewInstallSettings | null;
   /** Left out until the defaults are known; the server then keeps what it has. */
   tracking?: CampaignTracking;
 }
@@ -226,6 +304,12 @@ export interface ReportLink {
   clicks: number;
 }
 
+export interface ClickMapData {
+  html: string | null;
+  clicked: number;
+  links: ReportLink[];
+}
+
 /** Counts stores unless it says clicks or opens; automatic ones are left out unless it says all. */
 export interface CampaignReport {
   tracks_clicks: boolean;
@@ -237,6 +321,7 @@ export interface CampaignReport {
   /** Per step of `step_hours`, counted from when each store was sent its copy. */
   timeline: { step_hours: number; clicks: number[]; opens: number[]; opens_all: number[] };
   links: ReportLink[];
+  versions: SentVersion[];
   unsubscribe_page: { stores: number; clicks: number };
   automatic_clicks: number;
   countries: { code: string; stores: number }[];
@@ -438,9 +523,61 @@ export const campaignService = {
     return apiService.get<CampaignReport>(`/campaigns/${id}/report`);
   },
 
-  /** The email that was sent, with each link's share of clicks on it. */
-  clickMap(id: number): Promise<ApiResponse<{ html: string | null }>> {
-    return apiService.get<{ html: string | null }>(`/campaigns/${id}/click-map`);
+  /** An email that was sent, with each link's share of clicks on it; counts the stores that got that version. */
+  clickMap(id: number, version?: number | null): Promise<ApiResponse<ClickMapData>> {
+    return apiService.get<ClickMapData>(`/campaigns/${id}/click-map${toQuery({ version }, { skipEmpty: true })}`);
+  },
+
+  newInstalls(id: number): Promise<ApiResponse<CampaignNewInstalls>> {
+    return apiService.get<CampaignNewInstalls>(`/campaigns/${id}/new-installs`);
+  },
+
+  /** Turn automatic sending on, or change it. `version_id` null: the email as first sent. */
+  automate(id: number, data: NewInstallSettings & { version_id: number | null; send_to_joined: boolean }): Promise<ApiResponse<null>> {
+    return apiService.put<null>(`/campaigns/${id}/automation`, data);
+  },
+
+  stopAutomation(id: number): Promise<ApiResponse<null>> {
+    return apiService.delete<null>(`/campaigns/${id}/automation`);
+  },
+
+  /** Once, now, with the email as first sent. */
+  sendToNewInstalls(id: number): Promise<ApiResponse<{ id: number }>> {
+    return apiService.post<{ id: number }>(`/campaigns/${id}/sends`);
+  },
+
+  controlSend(id: number, sendId: number, action: 'pause' | 'resume' | 'cancel' | 'retry-failed'): Promise<ApiResponse<null>> {
+    return apiService.post<null>(`/campaigns/${id}/sends/${sendId}/${action}`);
+  },
+
+  /** Opens the one unsent edited email, or makes it from the original. */
+  openNewInstallsDraft(id: number): Promise<ApiResponse<{ id: number }>> {
+    return apiService.post<{ id: number }>(`/campaigns/${id}/sends/draft`);
+  },
+
+  newInstallsDraft(id: number, sendId: number): Promise<ApiResponse<NewInstallsDraft>> {
+    return apiService.get<NewInstallsDraft>(`/campaigns/${id}/sends/${sendId}`);
+  },
+
+  updateNewInstallsDraft(id: number, sendId: number, data: EmailContent): Promise<ApiResponse<NewInstallsDraft>> {
+    return apiService.put<NewInstallsDraft>(`/campaigns/${id}/sends/${sendId}`, data);
+  },
+
+  discardNewInstallsDraft(id: number, sendId: number): Promise<ApiResponse<null>> {
+    return apiService.delete<null>(`/campaigns/${id}/sends/${sendId}`);
+  },
+
+  testNewInstallsDraft(id: number, sendId: number, emails: string[]): Promise<ApiResponse<null>> {
+    return apiService.post<null>(`/campaigns/${id}/sends/${sendId}/test`, { emails });
+  },
+
+  sendNewInstallsDraft(id: number, sendId: number): Promise<ApiResponse<{ id: number }>> {
+    return apiService.post<{ id: number }>(`/campaigns/${id}/sends/${sendId}/send`);
+  },
+
+  /** A sent email as a store that got it saw it. */
+  sentVersion(id: number, versionId: number): Promise<ApiResponse<RenderedEmail>> {
+    return apiService.get<RenderedEmail>(`/campaigns/${id}/versions/${versionId}`);
   },
 
   linkClicks(id: number, filters: LinkActivityFilters): Promise<ApiResponse<PaginatedResponse<LinkClick>>> {
