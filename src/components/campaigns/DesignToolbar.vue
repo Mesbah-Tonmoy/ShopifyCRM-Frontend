@@ -1,5 +1,5 @@
 <template>
-  <div class="flex flex-wrap items-center gap-2">
+  <div class="flex flex-wrap items-center justify-between gap-2">
     <DropdownMenu>
       <DropdownMenuTrigger as-child>
         <Button variant="outline" :disabled="locked">
@@ -20,8 +20,10 @@
         </DropdownMenuItem>
       </DropdownMenuContent>
     </DropdownMenu>
-    <span class="flex-1" />
-    <Button variant="outline" :disabled="locked" @click="editing = true"><CodeXml />Edit HTML</Button>
+    <div class="flex flex-wrap items-center gap-2">
+      <Button variant="outline" :disabled="locked" @click="emit('countdown')"><Timer />{{ design.state.countdowns.length ? 'Countdown' : 'Add countdown' }}</Button>
+      <Button variant="outline" :disabled="locked" @click="editing = true"><CodeXml />Edit HTML</Button>
+    </div>
 
     <HtmlEditorDialog v-model:open="editing" :design="design" :content="content" :audience="audience" />
   </div>
@@ -29,7 +31,7 @@
 
 <script setup lang="ts">
 import { computed, ref } from 'vue';
-import { Check, ChevronDown, CodeXml, History } from '@lucide/vue';
+import { Check, ChevronDown, CodeXml, History, Timer } from '@lucide/vue';
 import { cn } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
@@ -40,8 +42,9 @@ import { formatDateTime } from '@/utils/date';
 import HtmlEditorDialog from './HtmlEditorDialog.vue';
 import type { EmailContentForm } from './emailContent';
 
-/** Above the preview of a design: its versions, and its HTML. */
+/** Above the preview of a design: its versions, its countdown, and its HTML. */
 const props = defineProps<{ design: EmailDesign; content: EmailContentForm; audience: CampaignAudience }>();
+const emit = defineEmits<{ countdown: [] }>();
 
 const editing = ref(false);
 // A design being made starts from the version in use; changing that now would be lost.

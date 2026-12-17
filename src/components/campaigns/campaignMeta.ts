@@ -74,3 +74,6 @@ export const percentOf = (count: number, total: number) =>
 
 /** "1 store" / "1,083 stores". */
 export const plural = (count: number, one: string, many = `${one}s`) => `${formatCount(count)} ${count === 1 ? one : many}`;
+
+/** A toggle in a row of choices, when it is on. */
+export const CHIP = 'data-[state=on]:border-primary/40 data-[state=on]:bg-accent data-[state=on]:text-accent-foreground';

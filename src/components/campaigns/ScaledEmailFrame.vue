@@ -30,10 +30,10 @@ const props = defineProps<{
   mode: 'desktop' | 'mobile';
   /** Visible height, in pixels. */
   height: number;
-  /** Emit `image` with its position in the email when one is clicked. */
+  /** Emit `image` with its position in the email when one is clicked, or `countdown` with its id. */
   clickableImages?: boolean;
 }>();
-const emit = defineEmits<{ image: [index: number] }>();
+const emit = defineEmits<{ image: [index: number]; countdown: [id: string] }>();
 
 // Desktop: wider than the 600px email, so its margins show as in an inbox.
 const WIDTHS = { desktop: 720, mobile: 375 } as const;
@@ -53,7 +53,8 @@ const onLoad = (event: Event) => {
     // Links would open inside the frame.
     click.preventDefault();
     const image = (click.target as Element | null)?.closest('img');
-    if (image) emit('image', Array.from(page.images).indexOf(image));
+    if (image?.dataset.countdown) emit('countdown', image.dataset.countdown);
+    else if (image) emit('image', Array.from(page.images).filter((other) => !other.dataset.countdown).indexOf(image));
   });
 };
 

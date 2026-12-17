@@ -1,8 +1,9 @@
 import { computed, onBeforeUnmount, reactive, ref, shallowRef } from 'vue';
 import type { EmailContentForm } from '@/components/campaigns/emailContent';
-import { campaignService, type Design, type DesignRun, type DesignVersion } from '@/services/campaignService';
+import { campaignService, type CountdownConfig, type Design, type DesignRun, type DesignVersion } from '@/services/campaignService';
 import echo from '@/utils/echo';
 import { errorMessage } from '@/utils/errors';
+import { browserTimezone } from '@/utils/timezone';
 import { toast } from '@/utils/toast';
 
 /** While a design is being made, in case the live message does not arrive. */
@@ -13,6 +14,7 @@ export interface DesignRequest {
   media_ids: number[];
   subject: string;
   preheader: string;
+  countdown: CountdownConfig | null;
 }
 
 interface Options {
@@ -31,13 +33,13 @@ interface Options {
  */
 export function useEmailDesign({ sendId, form, onSaved }: Options) {
   const campaignId = ref<number | null>(null);
-  const state = shallowRef<Design>({ html: null, version_id: null, versions: [], runs: [] });
+  const state = shallowRef<Design>({ html: null, version_id: null, versions: [], countdowns: [], runs: [] });
   const loaded = ref(false);
   const failed = ref(false);
   /** A request is on its way to the server. */
   const working = ref(false);
   /** The request being written. Here, so it survives a look at another step. */
-  const draft = reactive({ prompt: '', images: [] as DesignRun['images'] });
+  const draft = reactive({ prompt: '', images: [] as DesignRun['images'], countdown: null as CountdownConfig | null });
   /** The answer whose subject went into the form. */
   const filledBy = ref<number | null>(null);
   let timer: number | undefined;
@@ -128,12 +130,18 @@ export function useEmailDesign({ sendId, form, onSaved }: Options) {
     }
   };
 
-  const generate = (input: DesignRequest) => change((id) => campaignService.generateDesign(id, sendId, input), 'Could not start the design');
+  const generate = (input: DesignRequest) => change((id) => campaignService.generateDesign(id, sendId, { ...input, timezone: browserTimezone }), 'Could not start the design');
   const stop = () => change((id) => campaignService.stopDesign(id, active.value!.id), 'Could not stop it');
   const save = (html: string, note?: string) => change((id) => campaignService.saveDesignVersion(id, sendId, html, note), 'Could not save the HTML');
   const use = (versionId: number) => change((id) => campaignService.useDesignVersion(id, sendId, versionId), 'Could not switch the version');
 
-  return reactive({ state, loaded, failed, working, active, current, draft, filledBy, open, refresh, generate, stop, save, use });
+  /** Put a countdown in the design, or these settings in place of the one that is there. */
+  const placeCountdown = (config: CountdownConfig, replace?: string) => change(async (id) => {
+    const { data } = await campaignService.createCountdown(id, config, state.value.html ?? '', replace);
+    return campaignService.saveDesignVersion(id, sendId, data.html, replace ? 'Countdown changed' : 'Countdown added');
+  }, 'Could not save the countdown');
+
+  return reactive({ campaignId, state, loaded, failed, working, active, current, draft, filledBy, open, refresh, generate, stop, save, use, placeCountdown });
 }
 
 export type EmailDesign = ReturnType<typeof useEmailDesign>;

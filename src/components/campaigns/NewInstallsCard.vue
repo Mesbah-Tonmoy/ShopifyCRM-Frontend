@@ -16,6 +16,7 @@
     <div v-if="settings" class="mt-5 flex flex-col gap-5 sm:pl-11">
       <NewInstallOptions v-model="settings" :error="error" />
       <AppAlert v-if="endWarning" tone="warning">{{ endWarning }} You can clear that date in Audience.</AppAlert>
+      <CountdownEndAlert v-if="countdownEnds" v-model="settings" :ends="countdownEnds" />
     </div>
   </Card>
 </template>
@@ -27,11 +28,12 @@ import { Label } from '@/components/ui/label';
 import { Switch } from '@/components/ui/switch';
 import AppAlert from '@/components/common/AppAlert.vue';
 import type { CampaignAudience, NewInstallSettings } from '@/services/campaignService';
+import CountdownEndAlert from './CountdownEndAlert.vue';
 import NewInstallOptions from './NewInstallOptions.vue';
 import { audienceEndWarning, defaultNewInstalls } from './newInstalls';
 
 /** The New installs card of the Review step. */
-const props = defineProps<{ audience: CampaignAudience; error?: string }>();
+const props = defineProps<{ audience: CampaignAudience; error?: string; countdownEnds?: { on: string; at: string } | null }>();
 const settings = defineModel<NewInstallSettings | null>({ required: true });
 
 // Switching off and on again keeps what was picked.

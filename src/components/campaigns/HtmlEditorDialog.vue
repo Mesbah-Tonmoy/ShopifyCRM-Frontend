@@ -5,7 +5,7 @@
         <DialogTitle>Edit HTML</DialogTitle>
         <DialogDescription>The HTML of the email, with a live preview.</DialogDescription>
       </DialogHeader>
-      <HtmlEditor ref="editor" :html="design.state.html ?? ''" :next-version="nextVersion" :saving="design.working" :content="content" :audience="audience" @save="save" @cancel="close" />
+      <HtmlEditor ref="editor" :design="design" :html="design.state.html ?? ''" :next-version="nextVersion" :saving="design.working" :content="content" :audience="audience" @save="save" @cancel="close" />
     </DialogContent>
   </Dialog>
 </template>

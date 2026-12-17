@@ -16,7 +16,7 @@
         <span class="truncate font-semibold">{{ subject || 'No subject yet' }}</span>
         <span v-if="sampleLabel" class="truncate text-xs text-muted-foreground">{{ sampleLabel }}</span>
       </div>
-      <ScaledEmailFrame :html="html || placeholder" :mode="width" :height="576" :clickable-images="clickableImages" @image="(index) => emit('image', index)" />
+      <ScaledEmailFrame :html="html || placeholder" :mode="width" :height="576" :clickable-images="clickableImages" @image="(index) => emit('image', index)" @countdown="(id) => emit('countdown', id)" />
     </div>
 
     <EmailPreviewDialog v-model:open="expanded" v-model:width="width" :html="html || placeholder" :subject="subject" :note="sampleLabel" />
@@ -49,7 +49,7 @@ withDefaults(
   }>(),
   { subject: null, sampleLabel: null, loading: false, title: 'Preview', clickableImages: false },
 );
-const emit = defineEmits<{ image: [index: number] }>();
+const emit = defineEmits<{ image: [index: number]; countdown: [id: string] }>();
 
 const width = ref<'desktop' | 'mobile'>('desktop');
 const expanded = ref(false);

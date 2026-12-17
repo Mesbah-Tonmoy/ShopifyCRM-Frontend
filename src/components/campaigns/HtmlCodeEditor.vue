@@ -63,5 +63,12 @@ const insert = (value: string) => {
   view.dispatch(view.state.replaceSelection(value));
   view.focus();
 };
-defineExpose({ insert });
+
+/** Change the first place where this text is. */
+const replace = (before: string, after: string) => {
+  const from = view?.state.doc.toString().indexOf(before) ?? -1;
+  if (from < 0) return;
+  view!.dispatch({ changes: { from, to: from + before.length, insert: after } });
+};
+defineExpose({ insert, replace });
 </script>

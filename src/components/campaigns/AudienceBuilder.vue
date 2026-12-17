@@ -161,6 +161,7 @@ import { Input } from '@/components/ui/input';
 import { Switch } from '@/components/ui/switch';
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
 import type { AudienceApp, AudienceOptions, CampaignAudience } from '@/services/campaignService';
+import { CHIP } from '@/components/campaigns/campaignMeta';
 
 /**
  * The campaign audience: apps (each narrowed by plan, plan status and trial),
@@ -179,7 +180,6 @@ const props = withDefaults(
 
 const emit = defineEmits<{ 'update:modelValue': [audience: CampaignAudience] }>();
 
-const CHIP = 'data-[state=on]:border-primary/40 data-[state=on]:bg-accent data-[state=on]:text-accent-foreground';
 
 const appNameToken = '{{app_name}}';
 

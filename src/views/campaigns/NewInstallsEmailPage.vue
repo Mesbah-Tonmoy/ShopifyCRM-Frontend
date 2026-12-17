@@ -70,6 +70,8 @@
               </div>
             </Card>
 
+            <AppAlert v-if="countdownWarning" tone="warning">{{ countdownWarning }}</AppAlert>
+
             <SendTestCard v-model="testEmails" :can-send="canSend" :sending="busyAction === 'test'" :disabled="busy || missing.length > 0" @send="sendTest" />
 
             <AppAlert v-if="!canSend" tone="neutral" title="Sending needs the Campaigns Send permission">
@@ -130,6 +132,7 @@ import SendTestCard from '@/components/campaigns/SendTestCard.vue';
 import SentEmailDialog from '@/components/campaigns/SentEmailDialog.vue';
 import StepFooter from '@/components/campaigns/StepFooter.vue';
 import { emptyAudience, plural } from '@/components/campaigns/campaignMeta';
+import { countdownTooEarly } from '@/components/campaigns/countdown';
 import { contentPayload, contentSnapshot, emptyContent, missingBody, parseEmails, toContentForm, withDesignSaved } from '@/components/campaigns/emailContent';
 import type { ApiError } from '@/config/api';
 import { useEmailDesign } from '@/composables/useEmailDesign';
@@ -194,6 +197,7 @@ const design = useEmailDesign({
   },
 });
 
+const countdownWarning = computed(() => (form.content_mode === 'template' ? countdownTooEarly(design.state.countdowns[0]?.ends_at) : null));
 const missing = computed(() => [!form.subject.trim() && 'a subject', missingBody(form)].filter(Boolean) as string[]);
 
 const summary = computed(() => [

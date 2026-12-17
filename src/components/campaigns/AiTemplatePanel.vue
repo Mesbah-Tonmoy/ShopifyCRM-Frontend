@@ -31,6 +31,7 @@
             <div v-if="item.run.images.length" class="flex flex-wrap justify-end gap-2">
               <img v-for="image in item.run.images" :key="image.id" :src="image.url" :alt="image.alt ?? image.filename" :title="image.filename" class="h-20 max-w-40 rounded-lg border object-cover" />
             </div>
+            <span v-if="item.run.countdown" class="flex items-center gap-2 rounded-full border px-3 py-1.5 text-sm"><Timer class="size-4 text-muted-foreground" />Countdown to {{ formatDay(item.run.countdown.date) }}</span>
             <p v-if="item.run.prompt" class="rounded-2xl bg-muted px-4 py-2.5 text-sm break-words whitespace-pre-wrap">{{ item.run.prompt }}</p>
           </li>
 
@@ -84,6 +85,15 @@
         <div v-for="i in uploading" :key="`uploading-${i}`" class="flex size-16 items-center justify-center rounded-xl border"><Spinner class="text-muted-foreground" /></div>
       </div>
 
+      <div v-if="countdown" class="flex px-3 pt-3">
+        <div class="flex items-center rounded-full border text-sm">
+          <button type="button" class="flex items-center gap-2 rounded-l-full py-1.5 pr-1 pl-3 outline-none hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50" title="Change the countdown" @click="addCountdown">
+            <Timer class="size-4 text-muted-foreground" />Countdown to {{ formatDay(countdown.date) }}
+          </button>
+          <button type="button" class="rounded-r-full py-2 pr-3 pl-1.5 text-muted-foreground outline-none hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50" aria-label="Remove the countdown" @click="countdown = null"><X class="size-4" /></button>
+        </div>
+      </div>
+
       <textarea
         ref="promptBox"
         v-model="prompt"
@@ -99,11 +109,12 @@
       <div class="flex items-center gap-1 px-2 pb-2">
         <DropdownMenu>
           <DropdownMenuTrigger as-child>
-            <Button variant="ghost" size="icon" aria-label="Add image" title="Add image"><Plus class="size-5" /></Button>
+            <Button variant="ghost" size="icon" aria-label="Add image or countdown" title="Add image or countdown"><Plus class="size-5" /></Button>
           </DropdownMenuTrigger>
           <DropdownMenuContent align="start" side="top" class="w-60">
             <DropdownMenuItem @select="fileInput?.click()"><Upload />Upload image</DropdownMenuItem>
             <DropdownMenuItem @select="pickImage"><Images />Choose from media library</DropdownMenuItem>
+            <DropdownMenuItem :disabled="locked" @select="addCountdown"><Timer />Countdown</DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenu>
         <input ref="fileInput" type="file" multiple :accept="IMAGE_TYPES" class="hidden" @change="onFiles" />
@@ -119,7 +130,7 @@
 
     <div v-if="!design.active && !prompt" class="flex flex-wrap gap-2">
       <button
-        v-for="idea in design.current ? CHANGES : IDEAS"
+        v-for="idea in ideas"
         :key="idea"
         type="button"
         class="rounded-full border px-3 py-1.5 text-left text-sm text-muted-foreground transition-colors outline-none hover:bg-muted hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50"
@@ -132,13 +143,14 @@
     <p class="text-sm text-muted-foreground">Check links, prices and dates yourself. An unsubscribe link and the footer are added to every email automatically.</p>
 
     <MediaPickerDialog ref="picker" />
+    <CountdownDialog ref="countdownDialog" />
   </div>
 </template>
 
 <script setup lang="ts">
 import { computed, nextTick, ref, toRefs, watch } from 'vue';
 import { useRouter } from 'vue-router';
-import { ArrowUp, Images, Plus, RotateCcw, Sparkles, Square, Upload, X } from '@lucide/vue';
+import { ArrowUp, Images, Plus, RotateCcw, Sparkles, Square, Timer, Upload, X } from '@lucide/vue';
 import { cn } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
@@ -147,12 +159,15 @@ import { Spinner } from '@/components/ui/spinner';
 import AppAlert from '@/components/common/AppAlert.vue';
 import type { EmailDesign } from '@/composables/useEmailDesign';
 import { IMAGE_TYPES, imagesIn, uploadMedia } from '@/composables/useMediaLibrary';
-import type { DesignRun, DesignVersion } from '@/services/campaignService';
+import type { CountdownConfig, DesignRun, DesignVersion } from '@/services/campaignService';
 import { useAuthStore } from '@/stores/auth';
 import { toast } from '@/utils/toast';
+import CountdownDialog from './CountdownDialog.vue';
 import MediaPickerDialog from './MediaPickerDialog.vue';
 import VersionChip from './VersionChip.vue';
+import { editDesignCountdown } from './countdown';
 import type { EmailContentForm } from './emailContent';
+import { formatDay } from './newInstalls';
 
 /**
  * "AI template": ask for an email in words and images, then for changes to it.
@@ -171,13 +186,13 @@ const content = defineModel<EmailContentForm>({ required: true });
 
 /** Mirrors TemplateWriter::MAX_IMAGES. */
 const MAX_IMAGES = 3;
-const IDEAS = ['Year-end offer: 40% off yearly plans until December 24', 'Announce our new bundle discounts feature', 'Win back stores that uninstalled'];
+const IDEAS = ['Year-end offer: 40% off yearly plans until December 24, with a countdown', 'Announce our new bundle discounts feature', 'Win back stores that uninstalled'];
 const CHANGES = ['Make the button blue', 'Make it shorter', 'Write a new headline'];
 
 const router = useRouter();
 const authStore = useAuthStore();
 
-const { prompt, images } = toRefs(props.design.draft);
+const { prompt, images, countdown } = toRefs(props.design.draft);
 const uploading = ref(0);
 const starting = ref(false);
 const dragging = ref(false);
@@ -186,8 +201,9 @@ const threadBox = ref<HTMLOListElement | null>(null);
 const fileInput = ref<HTMLInputElement | null>(null);
 const picker = ref<InstanceType<typeof MediaPickerDialog> | null>(null);
 
+const ideas = computed(() => (props.design.current ? [...CHANGES, ...(props.design.state.countdowns.length ? ['Remove the countdown'] : [])] : IDEAS));
 const locked = computed(() => !!props.design.active || props.design.working || starting.value);
-const canSend = computed(() => !locked.value && !uploading.value && (!!prompt.value.trim() || images.value.length > 0));
+const canSend = computed(() => !locked.value && !uploading.value && (!!prompt.value.trim() || images.value.length > 0 || !!countdown.value));
 
 /* -- The conversation: requests, and edits made by hand in between -- */
 type ThreadItem = { key: string; at: string } & ({ kind: 'run'; run: DesignRun; version: DesignVersion | null } | { kind: 'edit'; version: DesignVersion });
@@ -267,12 +283,27 @@ const pickImage = async () => {
   if (item) attach(item);
 };
 
+/* -- Countdown: put in the design at once, or kept with the request while there is none -- */
+const countdownDialog = ref<InstanceType<typeof CountdownDialog> | null>(null);
+const addCountdown = () => {
+  if (props.design.current) {
+    editDesignCountdown(countdownDialog.value, props.design);
+    return;
+  }
+  countdownDialog.value?.edit(countdown.value, {
+    save: async (config) => {
+      countdown.value = config;
+      return true;
+    },
+  });
+};
+
 /* -- Asking -- */
-const start = async (text: string, mediaIds: number[]): Promise<boolean> => {
+const start = async (text: string, mediaIds: number[], withCountdown: CountdownConfig | null): Promise<boolean> => {
   starting.value = true;
   try {
     return (await props.beforeGenerate())
-      && (await props.design.generate({ prompt: text, media_ids: mediaIds, subject: content.value.subject, preheader: content.value.preheader }));
+      && (await props.design.generate({ prompt: text, media_ids: mediaIds, subject: content.value.subject, preheader: content.value.preheader, countdown: withCountdown }));
   } finally {
     starting.value = false;
   }
@@ -281,12 +312,13 @@ const start = async (text: string, mediaIds: number[]): Promise<boolean> => {
 const send = async () => {
   if (!canSend.value) return;
   // Cleared only once it is accepted, so a refusal does not lose it.
-  if (await start(prompt.value.trim(), images.value.map((image) => image.id))) {
+  if (await start(prompt.value.trim(), images.value.map((image) => image.id), countdown.value)) {
     prompt.value = '';
     images.value = [];
+    countdown.value = null;
   }
 };
-const again = (run: DesignRun) => start(run.prompt, run.images.map((image) => image.id));
+const again = (run: DesignRun) => start(run.prompt, run.images.map((image) => image.id), run.countdown);
 
 const onEnter = (event: KeyboardEvent) => {
   // Enter also accepts a word while typing Japanese or Bangla, for example.

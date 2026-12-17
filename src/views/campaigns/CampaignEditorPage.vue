@@ -72,9 +72,11 @@
         <div class="flex min-w-0 flex-[999_1_32rem] flex-col gap-6">
           <SendOptions v-model="form.timing" :audience="form.audience" />
 
+          <AppAlert v-if="countdownWarning" tone="warning">{{ countdownWarning }}</AppAlert>
+
           <TrackingSettings v-if="form.tracking" v-model="form.tracking" :campaign-name="form.name" :body-html="sentHtml(form)" />
 
-          <NewInstallsCard v-model="form.new_installs" :audience="form.audience" :error="errors.new_installs" />
+          <NewInstallsCard v-model="form.new_installs" :audience="form.audience" :error="errors.new_installs" :countdown-ends="countdownEnds && { on: countdownEnds.config.date, at: countdownEnds.ends_at }" />
 
           <SendTestCard v-model="testEmails" :can-send="canSend" :sending="busyAction === 'test'" :disabled="busy || !hasContent" @send="sendTest" />
 
@@ -171,6 +173,7 @@ import {
   type NewInstallSettings,
 } from '@/services/campaignService';
 import type { ApiError } from '@/config/api';
+import { countdownTooEarly } from '@/components/campaigns/countdown';
 import { useEmailDesign } from '@/composables/useEmailDesign';
 import { useEmailPreview } from '@/composables/useEmailPreview';
 import { useLeaveGuard } from '@/composables/useLeaveGuard';
@@ -367,6 +370,10 @@ useLeaveGuard(dirty, {
 
 /* -- The design (AI template), saved on its own at every step -- */
 const design = useEmailDesign({ sendId: null, form, onSaved: () => (saved.value = withDesignSaved(saved.value)) });
+
+/** The one in the email that is sent. */
+const countdownEnds = computed(() => (form.content_mode === 'template' ? (design.state.countdowns[0] ?? null) : null));
+const countdownWarning = computed(() => countdownTooEarly(countdownEnds.value?.ends_at, form.timing));
 
 /** The first design needs a campaign to belong to. */
 const saveNew = async (): Promise<boolean> => {

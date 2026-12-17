@@ -36,10 +36,12 @@
               <Label for="new-installs-joined" class="leading-5 font-normal">Also send it now to the {{ plural(data.joined, 'store') }} that already joined</Label>
             </div>
             <AppAlert v-if="endWarning" tone="warning">{{ endWarning }}</AppAlert>
+            <CountdownEndAlert v-if="countdownEnds" v-model="settings" :ends="countdownEnds" />
           </div>
         </template>
       </div>
 
+      <AppAlert v-if="mode === 'once' && onceTooLate" tone="warning">{{ onceTooLate }}</AppAlert>
       <AppAlert tone="neutral">
         No store gets this campaign twice, even after a reinstall. Unsubscribed addresses are left out.
         <template v-if="mode === 'once' && canEdit">You can edit the email first. The one the first stores got does not change.</template>
@@ -82,9 +84,10 @@ import SelectInput from '@/components/common/SelectInput.vue';
 import type { CampaignAudience, CampaignNewInstalls, NewInstallSettings } from '@/services/campaignService';
 import { formatDateTime } from '@/utils/date';
 import { browserTimezone } from '@/utils/timezone';
+import CountdownEndAlert from './CountdownEndAlert.vue';
 import NewInstallOptions from './NewInstallOptions.vue';
 import { plural } from './campaignMeta';
-import { audienceEndWarning, defaultNewInstalls, newInstallsProblem, versionLabel } from './newInstalls';
+import { audienceEndWarning, defaultNewInstalls, formatDay, newInstallsProblem, versionLabel } from './newInstalls';
 
 /** Once now, or automatically from now on. The page that opens it does the work. */
 const props = defineProps<{
@@ -129,6 +132,13 @@ const options = computed(() => [
 const versionOptions = computed(() => props.data.versions.map((version) => ({ value: version.id as number | null, label: versionLabel(version) })));
 /** Only when turning it on: once it is on, those who joined since are waiting anyway. */
 const offerJoined = computed(() => !props.data.settings && props.data.can_send_once && props.data.joined > 0);
+/** Of the email picked for automatic sending. */
+const countdownEnds = computed(() => props.data.versions.find(({ id }) => id === versionId.value)?.countdown_ends ?? null);
+/** "Once" sends the email as the first stores got it. */
+const onceTooLate = computed(() => {
+  const ends = props.data.versions.find(({ edited }) => !edited)?.countdown_ends;
+  return ends && new Date(ends.at).getTime() <= Date.now() ? `The countdown in this email ended on ${formatDay(ends.on)}, so the offer is over.${props.canEdit ? ' You can edit the email first.' : ''}` : '';
+});
 const endWarning = computed(() => audienceEndWarning(props.audience));
 
 const turnOn = () => {

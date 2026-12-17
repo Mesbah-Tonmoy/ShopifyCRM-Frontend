@@ -93,6 +93,8 @@ export interface SentVersion {
   id: number;
   edited: boolean;
   at: string;
+  /** Of its countdown: the moment, and the day as it was picked. Only on the New installs tab. */
+  countdown_ends?: { on: string; at: string } | null;
 }
 
 /** The New installs tab. */
@@ -281,12 +283,50 @@ export interface DesignVersion {
   created_at: string;
 }
 
+export type CountdownUnit = 'days' | 'hours' | 'minutes' | 'seconds';
+
+/** The settings of a countdown. Mirrors Countdown.php. */
+export interface CountdownConfig {
+  /** What a clock on the wall shows: "2026-12-24", "23:59". */
+  date: string;
+  time: string;
+  /** One moment for everyone, on the clock of `timezone`; or each store's own clock, and `timezone` for stores whose zone is not known. */
+  mode: 'same' | 'local';
+  timezone: string;
+  units: CountdownUnit[];
+  background: string;
+  numbers: string;
+  labels: string;
+  text_colour: string;
+  after: 'message' | 'zeros' | 'hide';
+  message: string;
+  /** Under the image. {date}, {time} and {zone} are filled in. */
+  text: string;
+  spacing: Record<'above' | 'below' | 'inside' | 'between' | 'text', number>;
+}
+
+/** One in a design. Other settings make another one, so emails already sent keep theirs. */
+export interface DesignCountdown {
+  id: string;
+  config: CountdownConfig;
+  ends_at: string;
+}
+
+/** Images as data URLs: counting, stuck on the first frame, and over. */
+export interface CountdownPreview {
+  running: string;
+  frozen: string;
+  ended: string;
+  text: string;
+}
+
 /** One request to the AI, and what came of it. */
 export interface DesignRun {
   id: number;
   status: 'queued' | 'running' | 'completed' | 'failed' | 'cancelled';
   prompt: string;
   images: Pick<MediaItem, 'id' | 'url' | 'filename' | 'alt'>[];
+  countdown: CountdownConfig | null;
   message: string | null;
   version_id: number | null;
   error: string | null;
@@ -299,6 +339,8 @@ export interface Design {
   html: string | null;
   version_id: number | null;
   versions: DesignVersion[];
+  /** Those in `html`. */
+  countdowns: DesignCountdown[];
   runs: DesignRun[];
 }
 
@@ -665,7 +707,7 @@ export const campaignService = {
   generateDesign(
     id: number,
     sendId: number | null,
-    input: { prompt: string; media_ids: number[]; subject: string; preheader: string },
+    input: { prompt: string; media_ids: number[]; subject: string; preheader: string; countdown: CountdownConfig | null; timezone: string },
   ): Promise<ApiResponse<Design>> {
     return apiService.post<Design>(`/campaigns/${id}/ai-runs`, { ...input, send_id: sendId });
   },
@@ -681,6 +723,18 @@ export const campaignService = {
 
   useDesignVersion(id: number, sendId: number | null, versionId: number): Promise<ApiResponse<Design>> {
     return apiService.post<Design>(`/campaigns/${id}/template-versions/${versionId}/use`, { send_id: sendId });
+  },
+
+  /**
+   * Make a countdown, and get `html` back with it in: in place of `replace`,
+   * or else above the button. The HTML itself is not saved.
+   */
+  createCountdown(id: number, config: CountdownConfig, html = '', replace?: string): Promise<ApiResponse<{ id: string; html: string }>> {
+    return apiService.post<{ id: string; html: string }>(`/campaigns/${id}/countdowns`, { config, html, replace });
+  },
+
+  previewCountdown(config: CountdownConfig): Promise<ApiResponse<CountdownPreview>> {
+    return apiService.post<CountdownPreview>('/campaigns/countdown-preview', { config });
   },
 
   /* -- Media library -- */
