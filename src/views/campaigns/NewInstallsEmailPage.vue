@@ -72,6 +72,8 @@
 
             <AppAlert v-if="countdownWarning" tone="warning">{{ countdownWarning }}</AppAlert>
 
+            <SpamCheckCard :spam="spam" :disabled="busy || !!missingBody(form)" />
+
             <SendTestCard v-model="testEmails" :can-send="canSend" :sending="busyAction === 'test'" :disabled="busy || missing.length > 0" @send="sendTest" />
 
             <AppAlert v-if="!canSend" tone="neutral" title="Sending needs the Campaigns Send permission">
@@ -108,6 +110,7 @@
         </TabsContent>
       </Tabs>
 
+      <SpamCheckDialog :spam="spam" />
       <SentEmailDialog v-model="viewing" :campaign-id="campaignId" note="The email the first stores got" />
     </template>
   </div>
@@ -130,14 +133,18 @@ import EmailContentFields from '@/components/campaigns/EmailContentFields.vue';
 import EmailPreviewFrame from '@/components/campaigns/EmailPreviewFrame.vue';
 import SendTestCard from '@/components/campaigns/SendTestCard.vue';
 import SentEmailDialog from '@/components/campaigns/SentEmailDialog.vue';
+import SpamCheckCard from '@/components/campaigns/SpamCheckCard.vue';
+import SpamCheckDialog from '@/components/campaigns/SpamCheckDialog.vue';
 import StepFooter from '@/components/campaigns/StepFooter.vue';
 import { emptyAudience, plural } from '@/components/campaigns/campaignMeta';
 import { countdownTooEarly } from '@/components/campaigns/countdown';
 import { contentPayload, contentSnapshot, emptyContent, missingBody, parseEmails, toContentForm, withDesignSaved } from '@/components/campaigns/emailContent';
 import type { ApiError } from '@/config/api';
+import { useCampaignSettings } from '@/composables/useCampaignSettings';
 import { useEmailDesign } from '@/composables/useEmailDesign';
 import { useEmailPreview } from '@/composables/useEmailPreview';
 import { useLeaveGuard } from '@/composables/useLeaveGuard';
+import { useSpamCheck } from '@/composables/useSpamCheck';
 import { campaignService, type NewInstallsDraft } from '@/services/campaignService';
 import { useAuthStore } from '@/stores/auth';
 import { confirmDialog } from '@/utils/confirm';
@@ -208,6 +215,7 @@ const summary = computed(() => [
   { label: 'Content', value: edited.value ? 'Edited for the new installs' : 'As first sent', empty: '' },
   { label: 'Goes to', value: `${plural(draft.value?.joined ?? 0, 'store')} that installed since ${formatDateTime(draft.value?.since)}`, empty: '' },
   { label: 'Goes out', value: 'Right away', empty: '' },
+  { label: 'Spam check', value: spam.summary, empty: 'Not checked' },
 ]);
 
 useLeaveGuard(dirty, {
@@ -242,6 +250,25 @@ const save = async (): Promise<boolean> => {
   }
 };
 
+const { load: loadSettings, editPostalAddress } = useCampaignSettings();
+
+/** Of the email as it is saved. */
+const spam = useSpamCheck({
+  sendId,
+  form,
+  design,
+  step,
+  aiAvailable: () => aiAvailable.value,
+  save: async () => {
+    let done = false;
+    await run('save', async () => {
+      done = await save();
+    });
+    return done ? campaignId : null;
+  },
+  editPostalAddress,
+});
+
 const saveDraft = () => run('save', async () => {
   if (await save()) toast.success('Draft saved', { description: 'Nothing has been sent.' });
 });
@@ -265,7 +292,7 @@ const send = () => run('send', async () => {
     return;
   }
 
-  const settings = await campaignService.settings().then(({ data }) => data, () => null);
+  const settings = await loadSettings();
   const { confirmed } = await confirmDialog({
     title: `Send to ${plural(joined, 'store')}?`,
     description:
@@ -317,6 +344,7 @@ onMounted(async () => {
     saved.value = snapshot();
     draft.value = data;
     design.open(campaignId);
+    spam.open(campaignId);
   } catch (error) {
     // Sent or discarded meanwhile, or never there.
     toast.error('Could not open the email', { description: errorMessage(error, 'It may have been sent or discarded.') });

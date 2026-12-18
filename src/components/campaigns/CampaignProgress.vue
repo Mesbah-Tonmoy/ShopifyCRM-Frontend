@@ -5,16 +5,7 @@
   </span>
   <span v-else-if="campaign.status === 'preparing'" class="text-xs text-muted-foreground">Building the list…</span>
   <span v-else class="flex items-center gap-2.5">
-    <span
-      :class="cn('h-1.5 shrink-0 overflow-hidden rounded-full bg-muted', wide ? 'w-full' : 'w-20')"
-      role="progressbar"
-      :aria-valuenow="percent"
-      aria-valuemin="0"
-      aria-valuemax="100"
-      :aria-label="`${percent}% done`"
-    >
-      <span class="block h-full rounded-full bg-primary transition-[width] duration-500" :style="{ width: `${percent}%` }" />
-    </span>
+    <ProgressBar :percent="percent" :class="wide ? 'w-full' : 'w-20'" />
     <span v-if="!wide" class="text-xs whitespace-nowrap text-muted-foreground">
       {{ formatCount(campaign.sent_count) }} of {{ formatCount(campaign.total_recipients) }} sent
     </span>
@@ -23,7 +14,7 @@
 
 <script setup lang="ts">
 import { computed } from 'vue';
-import { cn } from '@/lib/utils';
+import ProgressBar from '@/components/common/ProgressBar.vue';
 import type { Campaign } from '@/services/campaignService';
 import { formatCount, progressPercent } from './campaignMeta';
 import { goesOutText } from './sendTiming';

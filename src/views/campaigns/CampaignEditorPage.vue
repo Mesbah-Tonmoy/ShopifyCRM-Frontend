@@ -76,6 +76,8 @@
 
           <TrackingSettings v-if="form.tracking" v-model="form.tracking" :campaign-name="form.name" :body-html="sentHtml(form)" />
 
+          <SpamCheckCard :spam="spam" :disabled="busy || !!missingBody(form)" />
+
           <NewInstallsCard v-model="form.new_installs" :audience="form.audience" :error="errors.new_installs" :countdown-ends="countdownEnds && { on: countdownEnds.config.date, at: countdownEnds.ends_at }" />
 
           <SendTestCard v-model="testEmails" :can-send="canSend" :sending="busyAction === 'test'" :disabled="busy || !hasContent" @send="sendTest" />
@@ -118,7 +120,7 @@
                   <span :class="cn(!settings.postal_address && 'text-destructive')">
                     {{ settings.postal_address || 'Missing. Anti-spam laws require one in the footer.' }}
                   </span>
-                  <Button v-if="canSend" variant="link" size="sm" class="ml-2 h-auto p-0" @click="editPostalAddress">
+                  <Button v-if="canSend" variant="link" size="sm" class="ml-2 h-auto p-0" @click="changePostalAddress">
                     {{ settings.postal_address ? 'Change' : 'Add address' }}
                   </Button>
                 </dd>
@@ -130,6 +132,8 @@
         </aside>
       </TabsContent>
     </Tabs>
+
+    <SpamCheckDialog :spam="spam" />
   </div>
 </template>
 
@@ -155,6 +159,8 @@ import EmailPreviewFrame from '@/components/campaigns/EmailPreviewFrame.vue';
 import NewInstallsCard from '@/components/campaigns/NewInstallsCard.vue';
 import SendOptions from '@/components/campaigns/SendOptions.vue';
 import SendTestCard from '@/components/campaigns/SendTestCard.vue';
+import SpamCheckCard from '@/components/campaigns/SpamCheckCard.vue';
+import SpamCheckDialog from '@/components/campaigns/SpamCheckDialog.vue';
 import StepFooter from '@/components/campaigns/StepFooter.vue';
 import TrackingSettings from '@/components/campaigns/TrackingSettings.vue';
 import { emptyAudience, plural } from '@/components/campaigns/campaignMeta';
@@ -168,15 +174,16 @@ import {
   type Campaign,
   type CampaignAudience,
   type CampaignInput,
-  type CampaignSettings,
   type CampaignTracking,
   type NewInstallSettings,
 } from '@/services/campaignService';
 import type { ApiError } from '@/config/api';
 import { countdownTooEarly } from '@/components/campaigns/countdown';
+import { useCampaignSettings } from '@/composables/useCampaignSettings';
 import { useEmailDesign } from '@/composables/useEmailDesign';
 import { useEmailPreview } from '@/composables/useEmailPreview';
 import { useLeaveGuard } from '@/composables/useLeaveGuard';
+import { useSpamCheck } from '@/composables/useSpamCheck';
 import { useAuthStore } from '@/stores/auth';
 import { confirmDialog } from '@/utils/confirm';
 import { formatDateTime } from '@/utils/date';
@@ -281,38 +288,18 @@ const summary = computed(() => [
     value: form.new_installs && !newInstallsProblem(form.new_installs) ? capitalize(afterInstalling(form.new_installs) + untilText(form.new_installs)) : '',
     empty: form.new_installs ? 'Not set' : 'Not included',
   },
+  { label: 'Spam check', value: spam.summary, empty: 'Not checked' },
 ]);
 
 /* -- Postal address, shared by every campaign -- */
-const settings = ref<CampaignSettings | null>(null);
+const { settings, load: loadSettings, editPostalAddress } = useCampaignSettings();
 
-const editPostalAddress = async () => {
-  const { confirmed, value } = await confirmDialog({
-    title: 'Postal address',
-    description: 'It goes in the footer of every campaign from now on, including scheduled ones.',
-    confirmText: 'Save address',
-    input: {
-      type: 'text',
-      label: 'Address',
-      placeholder: 'Company name, street, city, postcode, country',
-      hint: 'Your registered office, or where you receive mail. One line.',
-      initialValue: settings.value?.postal_address ?? '',
-      validate: (text) => {
-        if (!String(text).trim()) return 'Enter the address.';
-        return String(text).trim().length > 255 ? 'Keep it under 255 characters.' : null;
-      },
-    },
-  });
-  if (!confirmed) return;
-
-  try {
-    const { data } = await campaignService.updateSettings({ postal_address: String(value).trim() });
-    settings.value = data;
-    refreshRender();
-    toast.success('Postal address saved');
-  } catch (error) {
-    toast.error('Could not save the address', { description: errorMessage(error, 'Please try again.') });
-  }
+const changePostalAddress = async (): Promise<boolean> => {
+  if (!(await editPostalAddress())) return false;
+  refreshRender();
+  // It was checked with the old one.
+  await spam.refresh();
+  return true;
 };
 
 /** Added to the Send and Schedule questions while there is no address. */
@@ -374,6 +361,23 @@ const design = useEmailDesign({ sendId: null, form, onSaved: () => (saved.value 
 /** The one in the email that is sent. */
 const countdownEnds = computed(() => (form.content_mode === 'template' ? (design.state.countdowns[0] ?? null) : null));
 const countdownWarning = computed(() => countdownTooEarly(countdownEnds.value?.ends_at, form.timing));
+
+/* -- Spam check, of the email as it is saved -- */
+const spam = useSpamCheck({
+  sendId: null,
+  form,
+  design,
+  step,
+  aiAvailable: () => audienceOptions.value?.ai_available,
+  save: async () => {
+    let done = false;
+    await run('save', async () => {
+      done = await save();
+    });
+    return done ? id.value : null;
+  },
+  editPostalAddress: () => changePostalAddress(),
+});
 
 /** The first design needs a campaign to belong to. */
 const saveNew = async (): Promise<boolean> => {
@@ -622,13 +626,12 @@ onMounted(async () => {
     toast.error('Could not load the apps and plans');
   });
   // Only the Review step shows these; without them the row and the card are left out.
-  campaignService.settings().then(({ data }) => {
-    settings.value = data;
-    if (form.tracking) return;
+  loadSettings().then((data) => {
+    if (!data || form.tracking) return;
     // A default, not an edit: it must not count as an unsaved change.
     form.tracking = data.tracking_defaults;
     saved.value = JSON.stringify({ ...JSON.parse(saved.value), tracking: data.tracking_defaults });
-  }).catch(() => {});
+  });
 
   if (id.value !== null) {
     try {
@@ -641,6 +644,7 @@ onMounted(async () => {
       }
       fill(data);
       design.open(data.id);
+      spam.open(data.id);
     } catch (error) {
       toast.error('Could not load the campaign', { description: errorMessage(error, 'It may have been deleted.') });
       leaving.value = true;

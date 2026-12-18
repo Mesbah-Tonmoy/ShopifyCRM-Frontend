@@ -508,6 +508,57 @@ export interface CampaignSettings {
   tracking_defaults: CampaignTracking;
 }
 
+export type CheckGroup = 'domain' | 'required' | 'content';
+
+/** The one button under the steps of a finding. */
+export type CheckAction =
+  | { type: 'edit' | 'subject'; prompt: string }
+  | { type: 'postal_address' }
+  | { type: 'reply_to'; value: string }
+  | { type: 'link'; label: string; value: string };
+
+/** What to do about a finding. */
+export interface CheckGuide {
+  why: string;
+  who: string;
+  steps: string[];
+  /** What it is made of, e.g. each link with its problem. */
+  parts: { value: string; name: string; advice: string }[];
+  /** DNS records to copy. */
+  records: { type: string; name: string; value: string }[];
+  action: CheckAction | null;
+}
+
+export interface CheckResult {
+  key: string;
+  label: string;
+  group: CheckGroup;
+  /** unsure: it could not be checked. */
+  status: 'ok' | 'warn' | 'bad' | 'unsure';
+  text: string;
+  guide: CheckGuide | null;
+}
+
+export interface SpamCheck {
+  id: number;
+  status: 'queued' | 'running' | 'completed' | 'failed';
+  /** They come in one by one while it runs. */
+  results: CheckResult[];
+  error: string | null;
+  /** False: the email, or something it depends on, was changed since. */
+  is_current: boolean;
+  created_at: string;
+}
+
+export interface SpamCheckReport {
+  /** The one emails are sent from. */
+  domain: string;
+  /** Every check there is, in order. */
+  outline: Pick<CheckResult, 'key' | 'label' | 'group'>[];
+  /** The latest; null when there was none. */
+  check: SpamCheck | null;
+}
+
 export const campaignService = {
   settings(): Promise<ApiResponse<CampaignSettings>> {
     return apiService.get<CampaignSettings>('/campaigns/settings');
@@ -735,6 +786,17 @@ export const campaignService = {
 
   previewCountdown(config: CountdownConfig): Promise<ApiResponse<CountdownPreview>> {
     return apiService.post<CountdownPreview>('/campaigns/countdown-preview', { config });
+  },
+
+  /* -- Spam check. `sendId`: the email edited for new installs -- */
+
+  spamCheck(id: number, sendId: number | null): Promise<ApiResponse<SpamCheckReport>> {
+    return apiService.get<SpamCheckReport>(`/campaigns/${id}/checks${toQuery({ send_id: sendId }, { skipEmpty: true })}`);
+  },
+
+  /** Check the email as it is saved. It is done in the background: ask again until it has finished. */
+  startSpamCheck(id: number, sendId: number | null): Promise<ApiResponse<SpamCheckReport>> {
+    return apiService.post<SpamCheckReport>(`/campaigns/${id}/checks`, { send_id: sendId });
   },
 
   /* -- Media library -- */
