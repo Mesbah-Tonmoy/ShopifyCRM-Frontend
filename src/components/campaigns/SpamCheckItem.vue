@@ -63,7 +63,7 @@ const props = defineProps<{
   result: CheckResult | null;
   /** The check is still running: steps would jump about. */
   waiting: boolean;
-  /** The email is an AI template, and the AI can be asked. */
+  /** The email is from the code editor, and the AI can be asked. */
   askAi: boolean;
   canSend: boolean;
 }>();
@@ -84,6 +84,7 @@ const action = computed(() => (isLocked.value ? null : (guide.value?.action ?? n
 const actionLabel = computed(() => {
   switch (action.value?.type) {
     case 'postal_address': return 'Add address';
+    case 'footer': return 'Add it to the code';
     case 'reply_to': return `Use ${action.value.value}`;
     case 'subject': return props.askAi ? 'Ask AI to fix it' : 'Edit the subject';
     default: return props.askAi ? 'Ask AI to fix it' : 'Open the editor';

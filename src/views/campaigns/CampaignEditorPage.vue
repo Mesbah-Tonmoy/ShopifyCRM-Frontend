@@ -28,9 +28,8 @@
             :model-value="form"
             :errors="errors"
             :design="design"
-            :ai-available="audienceOptions?.ai_available"
+            :editor="editor"
             :has-campaign="!isNew"
-            :before-generate="saveNew"
           >
             <Field :data-invalid="!!errors.name || undefined">
               <FieldLabel for="campaign-name">Campaign name</FieldLabel>
@@ -46,8 +45,8 @@
 
         <EmailContentAside
           :design="design"
+          :editor="editor"
           :content="form"
-          :audience="form.audience"
           :html="renderedHtml"
           :subject="rendered?.subject"
           :sample-label="sampleLabel"
@@ -86,6 +85,8 @@
             You can write and save this draft. Someone with permission to send can review and send it.
           </AppAlert>
 
+          <FooterAlert v-if="form.content_mode === 'template'" :editor="editor" @open="openCode" />
+
           <div class="flex flex-wrap items-center gap-2">
             <Button variant="outline" :disabled="busy" @click="saveDraft">
               <Spinner v-if="busyAction === 'save'" />
@@ -118,7 +119,7 @@
                 <dt class="shrink-0 text-muted-foreground">Postal address</dt>
                 <dd class="min-w-0 text-right break-words">
                   <span :class="cn(!settings.postal_address && 'text-destructive')">
-                    {{ settings.postal_address || 'Missing. Anti-spam laws require one in the footer.' }}
+                    {{ settings.postal_address || 'Missing. Anti-spam laws require one.' }}
                   </span>
                   <Button v-if="canSend" variant="link" size="sm" class="ml-2 h-auto p-0" @click="changePostalAddress">
                     {{ settings.postal_address ? 'Change' : 'Add address' }}
@@ -134,6 +135,7 @@
     </Tabs>
 
     <SpamCheckDialog :spam="spam" />
+    <CodeEditorDialog :editor="editor" :design="design" :content="form" :audience="form.audience" :ai-available="audienceOptions?.ai_available" :has-campaign="!isNew" />
   </div>
 </template>
 
@@ -153,9 +155,11 @@ import PageHeader from '@/components/common/PageHeader.vue';
 import AudienceBuilder from '@/components/campaigns/AudienceBuilder.vue';
 import AudienceFunnel from '@/components/campaigns/AudienceFunnel.vue';
 import CampaignStatusBadge from '@/components/campaigns/CampaignStatusBadge.vue';
+import CodeEditorDialog from '@/components/campaigns/CodeEditorDialog.vue';
 import EmailContentAside from '@/components/campaigns/EmailContentAside.vue';
 import EmailContentFields from '@/components/campaigns/EmailContentFields.vue';
 import EmailPreviewFrame from '@/components/campaigns/EmailPreviewFrame.vue';
+import FooterAlert from '@/components/campaigns/FooterAlert.vue';
 import NewInstallsCard from '@/components/campaigns/NewInstallsCard.vue';
 import SendOptions from '@/components/campaigns/SendOptions.vue';
 import SendTestCard from '@/components/campaigns/SendTestCard.vue';
@@ -180,6 +184,7 @@ import {
 import type { ApiError } from '@/config/api';
 import { countdownTooEarly } from '@/components/campaigns/countdown';
 import { useCampaignSettings } from '@/composables/useCampaignSettings';
+import { useCodeEditor } from '@/composables/useCodeEditor';
 import { useEmailDesign } from '@/composables/useEmailDesign';
 import { useEmailPreview } from '@/composables/useEmailPreview';
 import { useLeaveGuard } from '@/composables/useLeaveGuard';
@@ -235,6 +240,7 @@ const missing = computed(() => {
   if (!form.subject.trim()) list.push('a subject');
   const body = missingBody(form);
   if (body) list.push(body);
+  if (editor.missing) list.push(editor.missing);
   if (form.audience.apps.length === 0) list.push('at least one app');
   return list;
 });
@@ -270,9 +276,10 @@ const summary = computed(() => [
   { label: 'Audience', value: audienceText.value, empty: 'No apps picked' },
   {
     label: 'Content',
-    value: form.content_mode === 'editor' ? 'Manual editor' : design.current ? `AI template, version ${design.current.number}` : '',
-    empty: 'AI template, not made yet',
+    value: form.content_mode === 'editor' ? 'Manual editor' : design.current ? `Code editor, version ${design.current.number}` : '',
+    empty: 'Code editor, no design yet',
   },
+  { label: 'Footer', value: editor.footerSummary, empty: 'None yet' },
   {
     label: 'Goes out',
     value: form.timing.send_mode === 'now' ? 'Right away' : timingProblem(form.timing) ? '' : goesOutText(form.timing),
@@ -301,12 +308,6 @@ const changePostalAddress = async (): Promise<boolean> => {
   await spam.refresh();
   return true;
 };
-
-/** Added to the Send and Schedule questions while there is no address. */
-const addressWarning = () =>
-  settings.value && !settings.value.postal_address
-    ? ' The footer has no postal address, which anti-spam laws require.'
-    : '';
 
 /* -- Audience counter -- */
 const funnel = ref<AudiencePreview | null>(null);
@@ -350,13 +351,24 @@ const snapshot = () => contentSnapshot(form);
 const saved = ref(snapshot());
 const dirty = computed(() => snapshot() !== saved.value);
 
-useLeaveGuard(dirty, {
+useLeaveGuard(computed(() => dirty.value || editor.unsaved), {
   description: 'Your changes to this campaign will be lost.',
   skip: () => busyAction.value !== null || leaving.value,
 });
 
-/* -- The design (AI template), saved on its own at every step -- */
+/* -- The design (code editor), saved on its own at every step -- */
 const design = useEmailDesign({ sendId: null, form, onSaved: () => (saved.value = withDesignSaved(saved.value)) });
+const editor = useCodeEditor({
+  design,
+  form,
+  settings: () => settings.value,
+  editPostalAddress: () => changePostalAddress(),
+  ensureCampaign: () => saveNew(),
+});
+const openCode = () => {
+  step.value = 'content';
+  editor.show('code');
+};
 
 /** The one in the email that is sent. */
 const countdownEnds = computed(() => (form.content_mode === 'template' ? (design.state.countdowns[0] ?? null) : null));
@@ -367,6 +379,7 @@ const spam = useSpamCheck({
   sendId: null,
   form,
   design,
+  editor,
   step,
   aiAvailable: () => audienceOptions.value?.ai_available,
   save: async () => {
@@ -504,7 +517,7 @@ const sendNow = async () => {
       `“${form.subject.trim()}” goes out now to ${plural(counted.will_receive, 'email address', 'email addresses')}, in the background. `
       + 'You can pause or cancel it while it sends, but emails already sent cannot be taken back.'
       + newInstallsText()
-      + addressWarning(),
+      + editor.addressWarning(),
     confirmText: `Send to ${plural(counted.will_receive, 'store')}`,
   });
   if (!confirmed) return;
@@ -558,7 +571,7 @@ const schedule = async () => {
 
   const { confirmed } = await confirmDialog({
     title: question.title,
-    description: `${question.description}It can't be edited while scheduled; unschedule it first.${newInstallsText()}${addressWarning()}`,
+    description: `${question.description}It can't be edited while scheduled; unschedule it first.${newInstallsText()}${editor.addressWarning()}`,
     confirmText: 'Schedule',
   });
   if (!confirmed) return;

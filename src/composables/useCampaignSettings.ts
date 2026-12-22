@@ -4,7 +4,7 @@ import { confirmDialog } from '@/utils/confirm';
 import { errorMessage } from '@/utils/errors';
 import { toast } from '@/utils/toast';
 
-/** What every campaign shares, such as the postal address in the footer. */
+/** What every campaign shares, such as the postal address. */
 export function useCampaignSettings() {
   /** Null until loaded, and when that failed. */
   const settings = ref<CampaignSettings | null>(null);
@@ -22,7 +22,7 @@ export function useCampaignSettings() {
   const editPostalAddress = async (): Promise<boolean> => {
     const { confirmed, value } = await confirmDialog({
       title: 'Postal address',
-      description: 'It goes in the footer of every campaign from now on, including scheduled ones.',
+      description: 'It is used in every campaign from now on, including scheduled ones: in the footer, and where code has {{postal_address}}.',
       confirmText: 'Save address',
       input: {
         type: 'text',

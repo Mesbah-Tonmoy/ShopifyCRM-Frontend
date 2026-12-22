@@ -16,10 +16,10 @@
         <span class="truncate font-semibold">{{ subject || 'No subject yet' }}</span>
         <span v-if="sampleLabel" class="truncate text-xs text-muted-foreground">{{ sampleLabel }}</span>
       </div>
-      <ScaledEmailFrame :html="html || placeholder" :mode="width" :height="576" :clickable-images="clickableImages" @image="(index) => emit('image', index)" @countdown="(id) => emit('countdown', id)" />
+      <ScaledEmailFrame :html="html || PREVIEW_PLACEHOLDER" :mode="width" :height="576" :clickable-images="clickableImages" @image="(index) => emit('image', index)" @countdown="(id) => emit('countdown', id)" />
     </div>
 
-    <EmailPreviewDialog v-model:open="expanded" v-model:width="width" :html="html || placeholder" :subject="subject" :note="sampleLabel" />
+    <EmailPreviewDialog v-model:open="expanded" v-model:width="width" :html="html || PREVIEW_PLACEHOLDER" :subject="subject" :note="sampleLabel" />
   </div>
 </template>
 
@@ -31,10 +31,11 @@ import { Spinner } from '@/components/ui/spinner';
 import EmailPreviewDialog from './EmailPreviewDialog.vue';
 import PreviewWidthToggle from './PreviewWidthToggle.vue';
 import ScaledEmailFrame from './ScaledEmailFrame.vue';
+import { PREVIEW_PLACEHOLDER } from './emailContent';
 
 /**
  * An email exactly as a recipient gets it (server-rendered: layout, inlined
- * CSS, footer), in a sandboxed frame with a desktop / mobile toggle and an
+ * CSS and, from the manual editor, the footer), in a sandboxed frame with a desktop / mobile toggle and an
  * expanded view.
  */
 withDefaults(
@@ -53,7 +54,4 @@ const emit = defineEmits<{ image: [index: number]; countdown: [id: string] }>();
 
 const width = ref<'desktop' | 'mobile'>('desktop');
 const expanded = ref(false);
-
-const placeholder =
-  '<p style="font-family:sans-serif;color:#71717a;text-align:center;padding:48px 16px">The preview appears here.</p>';
 </script>

@@ -1,16 +1,16 @@
 <template>
-  <Empty v-if="aiAvailable === false" class="rounded-xl border border-dashed py-12">
+  <Empty v-if="aiAvailable === false" class="min-h-0 flex-1 rounded-xl border border-dashed py-12">
     <EmptyHeader>
       <EmptyMedia variant="icon"><Sparkles /></EmptyMedia>
-      <EmptyTitle>Connect OpenAI to use AI templates</EmptyTitle>
-      <EmptyDescription>Add an API key and pick a model on the Integrations page. The manual editor works without it.</EmptyDescription>
+      <EmptyTitle>Connect OpenAI to use the AI prompt</EmptyTitle>
+      <EmptyDescription>Add an API key and pick a model on the Integrations page. The Code tab works without it.</EmptyDescription>
     </EmptyHeader>
     <EmptyContent v-if="authStore.hasPermission('integrations.view')">
       <Button @click="router.push({ name: 'integrations' })">Open Integrations</Button>
     </EmptyContent>
   </Empty>
 
-  <div v-else-if="aiAvailable === undefined || (hasCampaign && !design.loaded && !design.failed)" class="flex justify-center rounded-xl border border-dashed py-16">
+  <div v-else-if="aiAvailable === undefined || (hasCampaign && !design.loaded && !design.failed)" class="flex min-h-0 flex-1 items-center justify-center rounded-xl border border-dashed py-16">
     <Spinner class="size-5 text-muted-foreground" />
   </div>
 
@@ -18,12 +18,12 @@
     <Button variant="outline" size="sm" class="mt-2" @click="design.refresh()"><RotateCcw />Try again</Button>
   </AppAlert>
 
-  <div v-else class="flex flex-col gap-4">
-    <ol v-if="thread.length" ref="threadBox" class="custom-scrollbar flex max-h-110 flex-col gap-4 overflow-y-auto pr-1" aria-label="Conversation" aria-live="polite">
+  <template v-else>
+    <ol v-if="thread.length" ref="threadBox" class="custom-scrollbar flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto pr-1" aria-label="Conversation" aria-live="polite">
       <template v-for="item in thread" :key="item.key">
         <li v-if="item.kind === 'edit'" class="flex flex-col items-start gap-3">
-          <p class="text-sm leading-6">You edited the HTML. I will work from your version from here on.</p>
-          <VersionChip :version="item.version" :current="design.state.version_id" :disabled="locked" @use="design.use" />
+          <p class="text-sm leading-6">{{ item.first ? 'You wrote the code. I work from it from here on.' : 'You edited the code. I work from your version from here on.' }}</p>
+          <VersionChip :version="item.version" :current="design.state.version_id" :disabled="locked" @use="editor.use" />
         </li>
 
         <template v-else>
@@ -36,12 +36,17 @@
           </li>
 
           <li v-if="item.run.status === 'completed'" class="flex flex-col items-start gap-3">
-            <p class="text-sm leading-6 break-words">{{ item.run.message }}<template v-if="item.run.id === design.filledBy"> The subject and preview text are filled in above.</template></p>
+            <p class="text-sm leading-6 break-words">{{ item.run.message }}<template v-if="item.run.id === design.filledBy"> The subject and preview text are filled in too.</template></p>
             <div v-if="item.run.id === latest?.id && suggestion" class="flex w-full flex-wrap items-center gap-2 rounded-xl border px-3 py-2">
               <span class="min-w-0 flex-1 text-sm break-words"><span class="text-muted-foreground">Suggested subject: </span>{{ suggestion.subject }}</span>
               <Button variant="outline" size="sm" @click="useSuggestion">Use it</Button>
             </div>
-            <VersionChip v-if="item.version" :version="item.version" :current="design.state.version_id" :disabled="locked" @use="design.use" />
+            <div v-if="item.version" class="flex max-w-full flex-wrap items-center gap-2">
+              <VersionChip :version="item.version" :current="design.state.version_id" :disabled="locked" @use="editor.use" />
+              <Button v-if="item.version.id === design.state.version_id && !editor.dirty && !locked" variant="ghost" size="sm" class="text-muted-foreground" @click="editor.see(item.version.id)">
+                <CodeXml />{{ seeLabel(item.version.id) }}
+              </Button>
+            </div>
           </li>
 
           <li v-else-if="item.run.status === 'failed'">
@@ -55,11 +60,29 @@
 
           <li v-else class="flex items-center gap-3 text-sm text-muted-foreground">
             <Spinner />
-            {{ item.run.status === 'queued' ? 'Waiting to start…' : 'Designing the email. This can take a few minutes; you can leave this page.' }}
+            {{ item.run.status === 'queued' ? 'Waiting to start…' : 'Writing the email. This can take a few minutes; you can leave this page.' }}
           </li>
         </template>
       </template>
     </ol>
+
+    <div v-else class="custom-scrollbar flex min-h-0 flex-1 flex-col items-center gap-2 overflow-y-auto px-2 py-4 text-center">
+      <span class="mt-auto mb-2 flex size-9 shrink-0 items-center justify-center rounded-lg bg-muted"><Sparkles class="size-4" /></span>
+      <p class="text-base font-medium">{{ editor.blank ? 'What is the email about?' : 'What should change?' }}</p>
+      <p class="max-w-sm text-muted-foreground">
+        {{ editor.blank
+          ? 'Describe it in your own words. The AI writes the code, with a footer, and you see it in the preview.'
+          : 'Say it in your own words. The AI works on the code you have now.' }}
+      </p>
+      <div class="mt-3 mb-auto flex flex-col items-center gap-2">
+        <button v-for="idea in ideas" :key="idea" type="button" :class="IDEA" @click="takeIdea(idea)">{{ idea }}</button>
+      </div>
+    </div>
+
+    <p class="flex items-start gap-2 text-muted-foreground" role="status">
+      <CodeXml class="mt-0.5 size-4 shrink-0" />
+      <span>{{ startsFrom }}</span>
+    </p>
 
     <div
       :class="cn(
@@ -97,11 +120,11 @@
       <textarea
         ref="promptBox"
         v-model="prompt"
-        class="field-sizing-content block max-h-72 w-full resize-none bg-transparent px-4 pt-3.5 pb-1 text-sm leading-6 outline-none placeholder:text-muted-foreground"
-        :class="design.current ? 'min-h-12' : 'min-h-24'"
+        class="field-sizing-content block max-h-40 w-full resize-none bg-transparent px-4 pt-3.5 pb-1 text-sm leading-6 outline-none placeholder:text-muted-foreground"
+        :class="editor.blank ? 'min-h-24' : 'min-h-12'"
         maxlength="4000"
         aria-label="Describe the email"
-        :placeholder="design.current ? 'Ask for a change, e.g. a shorter headline, or our new logo at the top' : 'Describe the email: what it is about, who it is for, and what they should do. Add images to use in it, or a screenshot of an email you like.'"
+        :placeholder="!editor.blank ? 'Ask for a change, e.g. a shorter headline, or our new logo at the top' : 'Describe the email: what it is about, who it is for, and what they should do. Add images to use in it, or a screenshot of an email you like.'"
         @paste="onPaste"
         @keydown.enter.exact="onEnter"
       />
@@ -128,35 +151,28 @@
       </div>
     </div>
 
-    <div v-if="!design.active && !prompt" class="flex flex-wrap gap-2">
-      <button
-        v-for="idea in ideas"
-        :key="idea"
-        type="button"
-        class="rounded-full border px-3 py-1.5 text-left text-sm text-muted-foreground transition-colors outline-none hover:bg-muted hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50"
-        @click="takeIdea(idea)"
-      >
-        {{ idea }}
-      </button>
+    <div v-if="thread.length && !design.active && !prompt" class="custom-scrollbar flex shrink-0 gap-2 overflow-x-auto">
+      <button v-for="idea in ideas" :key="idea" type="button" :class="cn(IDEA, 'shrink-0 whitespace-nowrap')" @click="takeIdea(idea)">{{ idea }}</button>
     </div>
 
-    <p class="text-sm text-muted-foreground">Check links, prices and dates yourself. An unsubscribe link and the footer are added to every email automatically.</p>
+    <p class="text-muted-foreground">Check links, prices and dates yourself.</p>
 
     <MediaPickerDialog ref="picker" />
     <CountdownDialog ref="countdownDialog" />
-  </div>
+  </template>
 </template>
 
 <script setup lang="ts">
 import { computed, nextTick, ref, toRefs, watch } from 'vue';
 import { useRouter } from 'vue-router';
-import { ArrowUp, Images, Plus, RotateCcw, Sparkles, Square, Timer, Upload, X } from '@lucide/vue';
+import { ArrowUp, CodeXml, Images, Plus, RotateCcw, Sparkles, Square, Timer, Upload, X } from '@lucide/vue';
 import { cn } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from '@/components/ui/empty';
 import { Spinner } from '@/components/ui/spinner';
 import AppAlert from '@/components/common/AppAlert.vue';
+import type { CodeEditor } from '@/composables/useCodeEditor';
 import type { EmailDesign } from '@/composables/useEmailDesign';
 import { IMAGE_TYPES, imagesIn, uploadMedia } from '@/composables/useMediaLibrary';
 import type { CountdownConfig, DesignRun, DesignVersion } from '@/services/campaignService';
@@ -165,29 +181,31 @@ import { toast } from '@/utils/toast';
 import CountdownDialog from './CountdownDialog.vue';
 import MediaPickerDialog from './MediaPickerDialog.vue';
 import VersionChip from './VersionChip.vue';
-import { editDesignCountdown } from './countdown';
+import { findCountdown } from './countdown';
 import type { EmailContentForm } from './emailContent';
 import { formatDay } from './newInstalls';
 
 /**
- * "AI template": ask for an email in words and images, then for changes to it.
- * The conversation is kept with the campaign, so it is still there tomorrow.
+ * The "AI prompt" tab of the code editor: ask for an email in words and
+ * images, then for changes to the code as it is now. The conversation is kept
+ * with the campaign, so it is still there tomorrow.
  */
 const props = defineProps<{
   design: EmailDesign;
+  editor: CodeEditor;
   /** Undefined until it is known. */
   aiAvailable?: boolean;
   /** False for a new campaign that was not saved yet. */
   hasCampaign: boolean;
-  /** Saves a new campaign first, so the design has somewhere to go. False when that failed. */
-  beforeGenerate: () => Promise<boolean>;
 }>();
+/** The page's reactive form: a suggested subject goes in there. */
 const content = defineModel<EmailContentForm>({ required: true });
 
 /** Mirrors TemplateWriter::MAX_IMAGES. */
 const MAX_IMAGES = 3;
 const IDEAS = ['Year-end offer: 40% off yearly plans until December 24, with a countdown', 'Announce our new bundle discounts feature', 'Win back stores that uninstalled'];
 const CHANGES = ['Make the button blue', 'Make it shorter', 'Write a new headline'];
+const IDEA = 'rounded-full border px-3 py-1.5 text-muted-foreground transition-colors outline-none hover:bg-muted hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50';
 
 const router = useRouter();
 const authStore = useAuthStore();
@@ -201,20 +219,33 @@ const threadBox = ref<HTMLOListElement | null>(null);
 const fileInput = ref<HTMLInputElement | null>(null);
 const picker = ref<InstanceType<typeof MediaPickerDialog> | null>(null);
 
-const ideas = computed(() => (props.design.current ? [...CHANGES, ...(props.design.state.countdowns.length ? ['Remove the countdown'] : [])] : IDEAS));
+const ideas = computed(() => {
+  if (props.editor.blank) return IDEAS;
+  return [...(props.editor.footer.link ? [] : ['Add a footer']), ...CHANGES, ...(findCountdown(props.editor.text) ? ['Remove the countdown'] : [])];
+});
+/** What the next request works on. */
+const startsFrom = computed(() => {
+  const { blank, dirty, nextVersion } = props.editor;
+  if (props.design.active) return 'The code is locked until the AI is done.';
+  if (blank) return 'There is no code yet. The AI writes it for you, and you can edit it in the Code tab.';
+  if (dirty) return `The AI starts from the code as it is now, with your unsaved changes. They are first saved as version ${nextVersion}.`;
+  return `The AI changes the code in the Code tab, now version ${props.design.current?.number}.`;
+});
 const locked = computed(() => !!props.design.active || props.design.working || starting.value);
 const canSend = computed(() => !locked.value && !uploading.value && (!!prompt.value.trim() || images.value.length > 0 || !!countdown.value));
 
 /* -- The conversation: requests, and edits made by hand in between -- */
-type ThreadItem = { key: string; at: string } & ({ kind: 'run'; run: DesignRun; version: DesignVersion | null } | { kind: 'edit'; version: DesignVersion });
+/** Of storeVersion() in CampaignTemplateController.php, now and earlier. */
+const EDITED = /^(Code|HTML) edited by hand$/;
+type ThreadItem = { key: string; at: string } & ({ kind: 'run'; run: DesignRun; version: DesignVersion | null } | { kind: 'edit'; version: DesignVersion; first: boolean });
 
 const thread = computed<ThreadItem[]>(() => {
   const { runs, versions } = props.design.state;
   return [
     ...runs.map((run) => ({ key: `run-${run.id}`, at: run.created_at, kind: 'run' as const, run, version: versions.find((version) => version.id === run.version_id) ?? null })),
     ...versions
-      .filter((version) => version.source === 'user' && version.note === 'HTML edited by hand')
-      .map((version) => ({ key: `version-${version.id}`, at: version.created_at, kind: 'edit' as const, version })),
+      .filter((version) => version.source === 'user' && EDITED.test(version.note ?? ''))
+      .map((version) => ({ key: `version-${version.id}`, at: version.created_at, kind: 'edit' as const, version, first: version.number === 1 })),
   ].sort((a, b) => a.at.localeCompare(b.at));
 });
 const latest = computed(() => props.design.state.runs[props.design.state.runs.length - 1] ?? null);
@@ -240,6 +271,12 @@ const useSuggestion = () => {
   const { subject, preheader } = suggestion.value!;
   content.value.subject = subject!;
   if (!content.value.preheader.trim()) content.value.preheader = preheader ?? '';
+};
+
+/* -- What an answer changed -- */
+const seeLabel = (versionId: number) => {
+  const lines = props.editor.answers.get(versionId)?.length;
+  return lines ? `See the ${lines === 1 ? 'changed line' : `${lines} changed lines`}` : 'See the code';
 };
 
 /* -- Images -- */
@@ -283,27 +320,19 @@ const pickImage = async () => {
   if (item) attach(item);
 };
 
-/* -- Countdown: put in the design at once, or kept with the request while there is none -- */
+/* -- Countdown: put in the code at once, or kept with the request while there is none -- */
 const countdownDialog = ref<InstanceType<typeof CountdownDialog> | null>(null);
-const addCountdown = () => {
-  if (props.design.current) {
-    editDesignCountdown(countdownDialog.value, props.design);
-    return;
-  }
-  countdownDialog.value?.edit(countdown.value, {
-    save: async (config) => {
-      countdown.value = config;
-      return true;
-    },
-  });
-};
+const addCountdown = () => props.editor.editCountdown(countdownDialog.value);
 
 /* -- Asking -- */
 const start = async (text: string, mediaIds: number[], withCountdown: CountdownConfig | null): Promise<boolean> => {
   starting.value = true;
   try {
-    return (await props.beforeGenerate())
-      && (await props.design.generate({ prompt: text, media_ids: mediaIds, subject: content.value.subject, preheader: content.value.preheader, countdown: withCountdown }));
+    // Emptied on purpose: a new design, not a change to the one that is saved.
+    const fresh = props.editor.blank && !!props.design.current;
+    return (await props.editor.ensureCampaign())
+      && (await props.editor.keep())
+      && (await props.design.generate({ prompt: text, media_ids: mediaIds, subject: content.value.subject, preheader: content.value.preheader, countdown: withCountdown, fresh }));
   } finally {
     starting.value = false;
   }

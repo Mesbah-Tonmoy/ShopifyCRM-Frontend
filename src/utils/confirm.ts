@@ -34,6 +34,8 @@ export interface ConfirmOptions {
   confirmText?: string;
   /** `false` shows only the confirm button, for an acknowledgement. */
   cancelText?: string | false;
+  /** A third button between the two, such as "Discard" next to "Save". */
+  altText?: string;
   /** Red confirm button, for actions that delete or stop something. */
   destructive?: boolean;
   /** Wider dialog, for long multi-step explanations. */
@@ -43,6 +45,8 @@ export interface ConfirmOptions {
 
 export interface ConfirmResult {
   confirmed: boolean;
+  /** The third button was chosen. */
+  alt?: boolean;
   /** The input's value when `input` was given: string, or boolean for a checkbox. */
   value?: string | boolean;
 }

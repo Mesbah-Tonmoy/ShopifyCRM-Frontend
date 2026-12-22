@@ -15,6 +15,8 @@ export interface DesignRequest {
   subject: string;
   preheader: string;
   countdown: CountdownConfig | null;
+  /** A new design, not a change to the one in use. */
+  fresh: boolean;
 }
 
 interface Options {
@@ -38,7 +40,7 @@ export function useEmailDesign({ sendId, form, onSaved }: Options) {
   const failed = ref(false);
   /** A request is on its way to the server. */
   const working = ref(false);
-  /** The request being written. Here, so it survives a look at another step. */
+  /** The request being written. Here, so it survives closing the window. */
   const draft = reactive({ prompt: '', images: [] as DesignRun['images'], countdown: null as CountdownConfig | null });
   /** The answer whose subject went into the form. */
   const filledBy = ref<number | null>(null);
@@ -132,16 +134,10 @@ export function useEmailDesign({ sendId, form, onSaved }: Options) {
 
   const generate = (input: DesignRequest) => change((id) => campaignService.generateDesign(id, sendId, { ...input, timezone: browserTimezone }), 'Could not start the design');
   const stop = () => change((id) => campaignService.stopDesign(id, active.value!.id), 'Could not stop it');
-  const save = (html: string, note?: string) => change((id) => campaignService.saveDesignVersion(id, sendId, html, note), 'Could not save the HTML');
+  const save = (html: string, note?: string) => change((id) => campaignService.saveDesignVersion(id, sendId, html, note), 'Could not save the code');
   const use = (versionId: number) => change((id) => campaignService.useDesignVersion(id, sendId, versionId), 'Could not switch the version');
 
-  /** Put a countdown in the design, or these settings in place of the one that is there. */
-  const placeCountdown = (config: CountdownConfig, replace?: string) => change(async (id) => {
-    const { data } = await campaignService.createCountdown(id, config, state.value.html ?? '', replace);
-    return campaignService.saveDesignVersion(id, sendId, data.html, replace ? 'Countdown changed' : 'Countdown added');
-  }, 'Could not save the countdown');
-
-  return reactive({ campaignId, state, loaded, failed, working, active, current, draft, filledBy, open, refresh, generate, stop, save, use, placeCountdown });
+  return reactive({ campaignId, state, loaded, failed, working, active, current, draft, filledBy, open, refresh, generate, stop, save, use });
 }
 
 export type EmailDesign = ReturnType<typeof useEmailDesign>;

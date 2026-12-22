@@ -55,6 +55,7 @@ export const CAMPAIGN_VARIABLES: { key: string; label: string }[] = [
   { key: 'installation_date', label: 'Install date' },
   { key: 'email', label: 'Email' },
   { key: 'unsubscribe_url', label: 'Unsubscribe link' },
+  { key: 'postal_address', label: 'Postal address' },
 ];
 
 export const emptyAudience = (): CampaignAudience => ({

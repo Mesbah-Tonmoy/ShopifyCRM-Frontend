@@ -514,6 +514,8 @@ export type CheckGroup = 'domain' | 'required' | 'content';
 export type CheckAction =
   | { type: 'edit' | 'subject'; prompt: string }
   | { type: 'postal_address' }
+  /** Put it in the code of the email. */
+  | { type: 'footer'; part: 'unsubscribe' | 'address' }
   | { type: 'reply_to'; value: string }
   | { type: 'link'; label: string; value: string };
 
@@ -748,7 +750,7 @@ export const campaignService = {
     return apiService.download(`/campaigns/${id}/link-activity/export${toQuery({ ...filters, timezone }, { skipEmpty: true })}`, 'link_activity.csv');
   },
 
-  /* -- Designs (AI template). `sendId`: the email edited for new installs -- */
+  /* -- Designs (code editor). `sendId`: the email edited for new installs -- */
 
   design(id: number, sendId: number | null): Promise<ApiResponse<Design>> {
     return apiService.get<Design>(`/campaigns/${id}/template${toQuery({ send_id: sendId }, { skipEmpty: true })}`);
@@ -758,7 +760,7 @@ export const campaignService = {
   generateDesign(
     id: number,
     sendId: number | null,
-    input: { prompt: string; media_ids: number[]; subject: string; preheader: string; countdown: CountdownConfig | null; timezone: string },
+    input: { prompt: string; media_ids: number[]; subject: string; preheader: string; countdown: CountdownConfig | null; fresh: boolean; timezone: string },
   ): Promise<ApiResponse<Design>> {
     return apiService.post<Design>(`/campaigns/${id}/ai-runs`, { ...input, send_id: sendId });
   },
@@ -780,8 +782,8 @@ export const campaignService = {
    * Make a countdown, and get `html` back with it in: in place of `replace`,
    * or else above the button. The HTML itself is not saved.
    */
-  createCountdown(id: number, config: CountdownConfig, html = '', replace?: string): Promise<ApiResponse<{ id: string; html: string }>> {
-    return apiService.post<{ id: string; html: string }>(`/campaigns/${id}/countdowns`, { config, html, replace });
+  createCountdown(id: number, config: CountdownConfig, html = ''): Promise<ApiResponse<{ id: string; html: string }>> {
+    return apiService.post<{ id: string; html: string }>(`/campaigns/${id}/countdowns`, { config, html });
   },
 
   previewCountdown(config: CountdownConfig): Promise<ApiResponse<CountdownPreview>> {

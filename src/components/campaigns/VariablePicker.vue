@@ -1,12 +1,13 @@
 <template>
   <DropdownMenu>
     <DropdownMenuTrigger as-child>
-      <Button type="button" variant="ghost" size="sm" class="h-7 gap-1.5 px-2 text-xs text-muted-foreground">
+      <Button v-if="outlined" type="button" variant="outline" size="sm" :disabled="disabled"><Braces />{{ label }}</Button>
+      <Button v-else type="button" variant="ghost" size="sm" class="h-7 gap-1.5 px-2 text-xs text-muted-foreground" :disabled="disabled">
         <Braces />
-        Insert variable
+        {{ label }}
       </Button>
     </DropdownMenuTrigger>
-    <DropdownMenuContent align="end" class="w-60">
+    <DropdownMenuContent :align="outlined ? 'start' : 'end'" class="w-64">
       <DropdownMenuLabel class="text-xs font-normal text-muted-foreground">Filled in for each store</DropdownMenuLabel>
       <DropdownMenuItem
         v-for="variable in variables"
@@ -29,10 +30,20 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel,
 import { CAMPAIGN_VARIABLES } from './campaignMeta';
 
 /** "Insert variable": emits the chosen placeholder, e.g. "{{store_name}}". */
-const props = withDefaults(defineProps<{ withLinks?: boolean }>(), { withLinks: true });
+const props = withDefaults(
+  defineProps<{
+    withLinks?: boolean;
+    /** With the postal address: only code has to place it itself. */
+    withAddress?: boolean;
+    label?: string;
+    outlined?: boolean;
+    disabled?: boolean;
+  }>(),
+  { withLinks: true, withAddress: false, label: 'Insert variable', outlined: false, disabled: false },
+);
 
 const emit = defineEmits<{ pick: [placeholder: string] }>();
 
 // A link is no use in a subject line.
-const variables = computed(() => (props.withLinks ? CAMPAIGN_VARIABLES : CAMPAIGN_VARIABLES.filter((v) => v.key !== 'unsubscribe_url')));
+const variables = computed(() => CAMPAIGN_VARIABLES.filter(({ key }) => (props.withLinks || key !== 'unsubscribe_url') && (props.withAddress || key !== 'postal_address')));
 </script>

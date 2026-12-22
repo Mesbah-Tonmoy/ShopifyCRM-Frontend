@@ -1,6 +1,7 @@
 import { computed, nextTick, onBeforeUnmount, reactive, ref, type Ref } from 'vue';
 import { sentHtml, type EmailContentForm } from '@/components/campaigns/emailContent';
 import { plural } from '@/components/campaigns/campaignMeta';
+import type { CodeEditor } from '@/composables/useCodeEditor';
 import type { EmailDesign } from '@/composables/useEmailDesign';
 import { campaignService, type CheckAction, type SpamCheckReport } from '@/services/campaignService';
 import { errorMessage } from '@/utils/errors';
@@ -13,6 +14,7 @@ interface Options {
   sendId: number | null;
   form: EmailContentForm;
   design: EmailDesign;
+  editor: CodeEditor;
   /** The page's step, to go to Content for a fix. */
   step: Ref<string>;
   aiAvailable: () => boolean | undefined;
@@ -27,7 +29,7 @@ interface Options {
  * it found. Its results are about the email as it was checked, so anything
  * edited since makes them out of date.
  */
-export function useSpamCheck({ sendId, form, design, step, aiAvailable, save, editPostalAddress }: Options) {
+export function useSpamCheck({ sendId, form, design, editor, step, aiAvailable, save, editPostalAddress }: Options) {
   const campaignId = ref<number | null>(null);
   const report = ref<SpamCheckReport | null>(null);
   /** The dialog. */
@@ -36,8 +38,8 @@ export function useSpamCheck({ sendId, form, design, step, aiAvailable, save, ed
   const starting = ref(false);
   /** The email the server's answers are about. */
   const savedContent = ref('');
-  /** Where to put the cursor once the dialog has closed. */
-  let goTo: string | null = null;
+  /** What to do once the dialog has closed: go to a field, or open the code editor. */
+  let next: (() => void) | null = null;
   let timer: number | undefined;
   let left = false;
 
@@ -118,23 +120,23 @@ export function useSpamCheck({ sendId, form, design, step, aiAvailable, save, ed
   /** Whether the AI can be asked to change the email. */
   const askAi = computed(() => form.content_mode === 'template' && !!aiAvailable());
 
-  /** Go to the Content step, to this field. */
-  const edit = (field: string) => {
-    goTo = field;
+  /** Go to the Content step, and on from there. */
+  const leaveFor = (then: () => void) => {
+    next = then;
     visible.value = false;
     step.value = 'content';
   };
+  const edit = (field: string) => leaveFor(() => {
+    const element = document.querySelector<HTMLElement>(field);
+    element?.scrollIntoView({ block: 'center' });
+    element?.focus({ preventScroll: true });
+  });
 
   /** The dialog has closed. True when the cursor goes somewhere of our own choice. */
   const closed = (): boolean => {
-    if (!goTo) return false;
-    const field = goTo;
-    goTo = null;
-    nextTick(() => {
-      const element = document.querySelector<HTMLElement>(field);
-      element?.scrollIntoView({ block: 'center' });
-      element?.focus({ preventScroll: true });
-    });
+    if (!next) return false;
+    nextTick(next);
+    next = null;
     return true;
   };
 
@@ -142,15 +144,21 @@ export function useSpamCheck({ sendId, form, design, step, aiAvailable, save, ed
   const act = async (action: CheckAction) => {
     if (action.type === 'postal_address') {
       if (await editPostalAddress()) await start();
+    } else if (action.type === 'footer') {
+      await editor.addFooter([action.part]);
+      if (editor.problem?.parts.includes(action.part)) return;
+      await start();
     } else if (action.type === 'reply_to') {
       form.reply_to = action.value;
       await start();
     } else if (action.type !== 'link') {
       if (askAi.value) {
         design.draft.prompt = [design.draft.prompt.trim(), action.prompt].filter(Boolean).join('\n\n');
-        edit('[aria-label="Describe the email"]');
+        leaveFor(() => editor.show('ai'));
+      } else if (action.type === 'edit' && form.content_mode === 'template') {
+        leaveFor(() => editor.show('code'));
       } else {
-        edit(action.type === 'subject' ? '#campaign-subject' : form.content_mode === 'editor' ? '[aria-label="Body"]' : '#campaign-subject');
+        edit(action.type === 'subject' ? '#campaign-subject' : '[aria-label="Body"]');
       }
     }
   };

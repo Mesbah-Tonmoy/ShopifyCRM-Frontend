@@ -1,7 +1,5 @@
-import type { EmailDesign } from '@/composables/useEmailDesign';
 import type { CountdownConfig, CountdownUnit, SendTiming } from '@/services/campaignService';
 import { formatDateTime } from '@/utils/date';
-import { toast } from '@/utils/toast';
 import { browserTimezone, momentIn, toLocalValue } from '@/utils/timezone';
 import { dayFromNow } from './newInstalls';
 
@@ -57,11 +55,11 @@ export const countdownProblem = ({ date, time, timezone, after, message }: Count
 /** What a countdown is in the HTML; the server draws the image there. */
 export const countdownMark = (id: string): string => `<div data-countdown="${id}"></div>`;
 
-const MARK = /<div\b[^>]*\bdata-countdown="([a-z0-9]{16})"[^>]*>\s*<\/div>/i;
+const MARK = /<div\b[^>]*\bdata-countdown="([a-z0-9]{16})"[^>]*>\s*<\/div>/gi;
 
-/** The first one in the HTML. */
-export const findCountdown = (html: string): { id: string; mark: string } | null => {
-  const match = html.match(MARK);
+/** The first one in the HTML, or the one with this id. */
+export const findCountdown = (html: string, id?: string): { id: string; mark: string } | null => {
+  const match = Array.from(html.matchAll(MARK)).find((mark) => !id || mark[1] === id);
   return match ? { id: match[1]!, mark: match[0] } : null;
 };
 
@@ -73,25 +71,6 @@ export interface CountdownTasks {
 export interface CountdownEditor {
   edit: (config: CountdownConfig | null, tasks: CountdownTasks) => void;
 }
-
-/** Change the design's countdown (the first, or the one with this id), or add one. */
-export const editDesignCountdown = (editor: CountdownEditor | null, design: EmailDesign, id?: string) => {
-  const current = design.state.countdowns.find((countdown) => !id || countdown.id === id) ?? null;
-  const done = (saved: boolean, message: string) => {
-    if (saved) toast.success(message);
-    return saved;
-  };
-
-  editor?.edit(current?.config ?? null, {
-    save: async (config) => done(await design.placeCountdown(config, current?.id), current ? 'Countdown updated' : 'Countdown added'),
-    remove: current
-      ? async () => {
-          const html = (design.state.html ?? '').replace(countdownMark(current.id), '');
-          return done(await design.save(html, 'Countdown removed'), 'Countdown removed');
-        }
-      : undefined,
-  });
-};
 
 /** A countdown that is over before the email arrives, or null when it is not. */
 export const countdownTooEarly = (endsAt: string | undefined, timing?: SendTiming): string | null => {

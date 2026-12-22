@@ -1,3 +1,4 @@
+import { findCountdown } from './countdown';
 import type { CampaignAudience, ContentMode, EmailContent } from '@/services/campaignService';
 
 /** An email while it is being written: text fields are never null. */
@@ -61,6 +62,16 @@ export const sentHtml = (form: Pick<EmailContentForm, 'content_mode' | 'body_htm
 
 /** No text and no image. */
 export const isEmptyBody = (html: string) => !html.replace(/<style[\s\S]*?<\/style>/gi, '').replace(/<(?!img)[^>]*>/g, '').trim();
+
+/** Shown in place of an email that has nothing in it yet. */
+export const PREVIEW_PLACEHOLDER = '<p style="font-family:sans-serif;color:#71717a;text-align:center;padding:48px 16px">The preview appears here.</p>';
+
+/** What can be clicked in the preview of a design. */
+export const replaceHint = (html: string): string => {
+  const hasImages = /<img\b/i.test(html);
+  if (findCountdown(html)) return hasImages ? 'Click an image to replace it, or the countdown to change it.' : 'Click the countdown to change it.';
+  return hasImages ? 'Click an image to replace it.' : '';
+};
 
 /** What to add before it can be sent; null when there is something. */
 export const missingBody = (form: EmailContentForm) => (isEmptyBody(sentHtml(form)) ? (form.content_mode === 'template' ? 'a design' : 'a body') : null);

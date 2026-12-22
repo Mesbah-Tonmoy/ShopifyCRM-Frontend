@@ -30,7 +30,8 @@
           <span class="flex-1" />
           <TabsList aria-label="How to write the body">
             <TabsTrigger value="editor"><PencilLine />Manual editor</TabsTrigger>
-            <TabsTrigger value="template"><Sparkles />AI template</TabsTrigger>
+            <!-- Opens the window each time, not only when it was the other one. -->
+            <TabsTrigger value="template" @click="editor.show()"><CodeXml />Code editor</TabsTrigger>
           </TabsList>
         </div>
 
@@ -52,7 +53,7 @@
         </TabsContent>
 
         <TabsContent value="template">
-          <AiTemplatePanel v-model="content" :design="design" :ai-available="aiAvailable" :has-campaign="hasCampaign" :before-generate="beforeGenerate" />
+          <CodeEditorCard :editor="editor" :design="design" :has-campaign="hasCampaign" />
         </TabsContent>
       </Tabs>
       <FieldError v-if="errors.body_html">{{ errors.body_html }}</FieldError>
@@ -79,33 +80,32 @@
 
 <script setup lang="ts">
 import { ref } from 'vue';
-import { PencilLine, Sparkles } from '@lucide/vue';
+import { CodeXml, PencilLine } from '@lucide/vue';
 import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel, FieldLegend, FieldSet } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import RichTextEditor from '@/components/common/RichTextEditor.vue';
+import type { CodeEditor } from '@/composables/useCodeEditor';
 import type { EmailDesign } from '@/composables/useEmailDesign';
 import { altOf } from '@/composables/useMediaLibrary';
-import AiTemplatePanel from './AiTemplatePanel.vue';
+import CodeEditorCard from './CodeEditorCard.vue';
 import MediaPickerDialog from './MediaPickerDialog.vue';
 import VariablePicker from './VariablePicker.vue';
 import type { EmailContentForm } from './emailContent';
 
 /**
  * Everything that makes up an email: subject, preview text, body and sender.
- * The body is written in the manual editor or designed with AI; each keeps its
- * own content, and the tab that is open is what is sent. Used for a campaign
+ * The body is written in the manual editor or as code (by hand or by AI); each
+ * keeps its own content, and the tab that is open is what is sent. Used for a campaign
  * and for an email edited for new installs. The default slot puts fields of
  * the page's own on top.
  */
 defineProps<{
   errors: Record<string, string>;
   design: EmailDesign;
-  /** Undefined until it is known. */
-  aiAvailable?: boolean;
+  editor: CodeEditor;
   /** False for a new campaign that was not saved yet. */
   hasCampaign: boolean;
-  beforeGenerate: () => Promise<boolean>;
 }>();
 /** The page's reactive form, changed in place. */
 const content = defineModel<EmailContentForm>({ required: true });

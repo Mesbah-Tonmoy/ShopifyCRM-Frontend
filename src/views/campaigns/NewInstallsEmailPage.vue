@@ -38,17 +38,16 @@
               :model-value="form"
               :errors="errors"
               :design="design"
-              :ai-available="aiAvailable"
+              :editor="editor"
               has-campaign
-              :before-generate="async () => true"
             />
             <StepFooter :busy="busy" :saving="busyAction === 'save'" next-label="Review" @save="saveDraft" @next="step = 'review'" />
           </Card>
 
           <EmailContentAside
             :design="design"
+            :editor="editor"
             :content="form"
-            :audience="draft.campaign.audience"
             :html="renderedHtml"
             :subject="rendered?.subject"
             :sample-label="sampleLabel"
@@ -74,11 +73,13 @@
 
             <SpamCheckCard :spam="spam" :disabled="busy || !!missingBody(form)" />
 
-            <SendTestCard v-model="testEmails" :can-send="canSend" :sending="busyAction === 'test'" :disabled="busy || missing.length > 0" @send="sendTest" />
+            <SendTestCard v-model="testEmails" :can-send="canSend" :sending="busyAction === 'test'" :disabled="busy || !hasContent" @send="sendTest" />
 
             <AppAlert v-if="!canSend" tone="neutral" title="Sending needs the Campaigns Send permission">
               You can write and save this email. Someone with permission to send can review and send it.
             </AppAlert>
+
+            <FooterAlert v-if="form.content_mode === 'template'" :editor="editor" @open="openCode" />
 
             <div class="flex flex-wrap items-center gap-2">
               <Button variant="outline" :disabled="busy" @click="saveDraft">
@@ -111,6 +112,7 @@
       </Tabs>
 
       <SpamCheckDialog :spam="spam" />
+      <CodeEditorDialog :editor="editor" :design="design" :content="form" :audience="draft.campaign.audience" :ai-available="aiAvailable" has-campaign />
       <SentEmailDialog v-model="viewing" :campaign-id="campaignId" note="The email the first stores got" />
     </template>
   </div>
@@ -128,9 +130,11 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import AppAlert from '@/components/common/AppAlert.vue';
 import PageHeader from '@/components/common/PageHeader.vue';
 import StatusBadge from '@/components/common/StatusBadge.vue';
+import CodeEditorDialog from '@/components/campaigns/CodeEditorDialog.vue';
 import EmailContentAside from '@/components/campaigns/EmailContentAside.vue';
 import EmailContentFields from '@/components/campaigns/EmailContentFields.vue';
 import EmailPreviewFrame from '@/components/campaigns/EmailPreviewFrame.vue';
+import FooterAlert from '@/components/campaigns/FooterAlert.vue';
 import SendTestCard from '@/components/campaigns/SendTestCard.vue';
 import SentEmailDialog from '@/components/campaigns/SentEmailDialog.vue';
 import SpamCheckCard from '@/components/campaigns/SpamCheckCard.vue';
@@ -141,6 +145,7 @@ import { countdownTooEarly } from '@/components/campaigns/countdown';
 import { contentPayload, contentSnapshot, emptyContent, missingBody, parseEmails, toContentForm, withDesignSaved } from '@/components/campaigns/emailContent';
 import type { ApiError } from '@/config/api';
 import { useCampaignSettings } from '@/composables/useCampaignSettings';
+import { useCodeEditor } from '@/composables/useCodeEditor';
 import { useEmailDesign } from '@/composables/useEmailDesign';
 import { useEmailPreview } from '@/composables/useEmailPreview';
 import { useLeaveGuard } from '@/composables/useLeaveGuard';
@@ -182,7 +187,7 @@ const busyAction = ref<'save' | 'test' | 'send' | 'discard' | null>(null);
 const busy = computed(() => busyAction.value !== null);
 const leaving = ref(false);
 
-const { rendered, html: renderedHtml, loading: renderLoading, sampleLabel } = useEmailPreview(() => ({
+const { rendered, html: renderedHtml, loading: renderLoading, sampleLabel, refresh: refreshRender } = useEmailPreview(() => ({
   ...form,
   audience: draft.value?.campaign.audience ?? emptyAudience(),
 }));
@@ -204,8 +209,26 @@ const design = useEmailDesign({
   },
 });
 
+const { settings, load: loadSettings, editPostalAddress } = useCampaignSettings();
+
+const changePostalAddress = async (): Promise<boolean> => {
+  if (!(await editPostalAddress())) return false;
+  refreshRender();
+  // It was checked with the old one.
+  await spam.refresh();
+  return true;
+};
+
+const editor = useCodeEditor({ design, form, settings: () => settings.value, editPostalAddress: changePostalAddress, ensureCampaign: async () => true });
+const openCode = () => {
+  step.value = 'content';
+  editor.show('code');
+};
+
 const countdownWarning = computed(() => (form.content_mode === 'template' ? countdownTooEarly(design.state.countdowns[0]?.ends_at) : null));
-const missing = computed(() => [!form.subject.trim() && 'a subject', missingBody(form)].filter(Boolean) as string[]);
+// A test needs only something to show.
+const hasContent = computed(() => !!form.subject.trim() && !missingBody(form));
+const missing = computed(() => [!form.subject.trim() && 'a subject', missingBody(form), editor.missing].filter(Boolean) as string[]);
 
 const summary = computed(() => [
   { label: 'Subject', value: form.subject.trim(), empty: 'Not set' },
@@ -213,12 +236,13 @@ const summary = computed(() => [
   { label: 'From name', value: form.from_name.trim(), empty: "The email provider's" },
   { label: 'Reply-to', value: form.reply_to.trim(), empty: "The email provider's" },
   { label: 'Content', value: edited.value ? 'Edited for the new installs' : 'As first sent', empty: '' },
+  { label: 'Footer', value: editor.footerSummary, empty: 'None yet' },
   { label: 'Goes to', value: `${plural(draft.value?.joined ?? 0, 'store')} that installed since ${formatDateTime(draft.value?.since)}`, empty: '' },
   { label: 'Goes out', value: 'Right away', empty: '' },
   { label: 'Spam check', value: spam.summary, empty: 'Not checked' },
 ]);
 
-useLeaveGuard(dirty, {
+useLeaveGuard(computed(() => dirty.value || editor.unsaved), {
   description: 'Your last changes to this email will be lost. Nothing has been sent to the new stores, and the email the first stores got stays as it is.',
   skip: () => busy.value || leaving.value,
 });
@@ -250,13 +274,12 @@ const save = async (): Promise<boolean> => {
   }
 };
 
-const { load: loadSettings, editPostalAddress } = useCampaignSettings();
-
 /** Of the email as it is saved. */
 const spam = useSpamCheck({
   sendId,
   form,
   design,
+  editor,
   step,
   aiAvailable: () => aiAvailable.value,
   save: async () => {
@@ -266,7 +289,7 @@ const spam = useSpamCheck({
     });
     return done ? campaignId : null;
   },
-  editPostalAddress,
+  editPostalAddress: changePostalAddress,
 });
 
 const saveDraft = () => run('save', async () => {
@@ -292,14 +315,14 @@ const send = () => run('send', async () => {
     return;
   }
 
-  const settings = await loadSettings();
+  await loadSettings();
   const { confirmed } = await confirmDialog({
     title: `Send to ${plural(joined, 'store')}?`,
     description:
       `“${form.subject.trim()}” goes out now to the stores that installed since ${formatDateTime(since)}. `
       + `The first ${plural(first_stores, 'store')} ${first_stores === 1 ? 'does' : 'do'} not get it again.`
       + (changed ? '' : ' You have not changed anything, so they get the same email as the first stores.')
-      + (settings && !settings.postal_address ? ' The footer has no postal address, which anti-spam laws require.' : ''),
+      + editor.addressWarning(),
     confirmText: `Send to ${plural(joined, 'store')}`,
   });
   if (!confirmed) return;
@@ -337,6 +360,7 @@ const discard = async () => {
 };
 
 onMounted(async () => {
+  loadSettings();
   campaignService.audienceOptions().then(({ data }) => (aiAvailable.value = data.ai_available)).catch(() => (aiAvailable.value = false));
   try {
     const { data } = await campaignService.newInstallsDraft(campaignId, sendId);

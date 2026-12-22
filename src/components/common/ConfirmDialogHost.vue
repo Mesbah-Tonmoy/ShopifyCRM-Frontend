@@ -48,6 +48,7 @@
 
       <AlertDialogFooter>
         <AlertDialogCancel v-if="current.cancelText !== false">{{ current.cancelText || 'Cancel' }}</AlertDialogCancel>
+        <Button v-if="current.altText" variant="outline" class="text-destructive hover:text-destructive" @click="settle(false, undefined, true)">{{ current.altText }}</Button>
         <Button :variant="current.destructive ? 'destructive' : 'default'" @click="confirm">
           {{ current.confirmText || 'Confirm' }}
         </Button>
@@ -92,11 +93,11 @@ watch(current, (prompt) => {
   error.value = null;
 });
 
-const settle = (confirmed: boolean, value?: string | boolean) => {
+const settle = (confirmed: boolean, value?: string | boolean, alt = false) => {
   const prompt = current.value;
   if (!prompt) return;
   pendingConfirm.value = null;
-  prompt.resolve(value === undefined ? { confirmed } : { confirmed, value });
+  prompt.resolve({ confirmed, ...(value !== undefined && { value }), ...(alt && { alt }) });
 };
 
 const confirm = () => {
