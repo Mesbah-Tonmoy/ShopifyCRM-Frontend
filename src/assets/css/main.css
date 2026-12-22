@@ -1,6 +1,6 @@
 @import "tailwindcss";
 @import "tw-animate-css";
-@import "shadcn-vue/tailwind.css";
+@import "./shadcn.css";
 /* Hind Vadodara, self-hosted at the five weights the app uses; each subset downloads only when a page needs it. The merchant board loads Inter itself. */
 @import "@fontsource/hind-vadodara/300.css";
 @import "@fontsource/hind-vadodara/400.css";
