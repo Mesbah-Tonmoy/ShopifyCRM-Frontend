@@ -44,8 +44,11 @@
 
       <img v-if="update.image_url" :src="update.image_url" alt="" class="w-full rounded-xl border object-cover" />
 
-      <!-- Sanitised server-side (App\Support\AnnouncementHtml) before it is stored. -->
-      <div class="rich-text" @click="followBodyLink" v-html="update.body_html" />
+      <!-- Both are sanitised server-side (Announcement::cleanBody) before they are stored. -->
+      <div v-if="update.body_mode === 'code'" class="overflow-hidden rounded-xl border">
+        <HtmlFrame :html="update.body_html" :title="update.title" @link="followBodyLink" />
+      </div>
+      <div v-else class="rich-text" @click="followBodyLink" v-html="update.body_html" />
 
       <div v-if="update.link_url">
         <Button as-child>
@@ -70,6 +73,7 @@ import { ArrowLeft, ArrowRight, ExternalLink, Pencil } from '@lucide/vue';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from '@/components/ui/empty';
+import HtmlFrame from '@/components/common/HtmlFrame.vue';
 import SkeletonLoader from '@/components/common/SkeletonLoader.vue';
 import StatusBadge from '@/components/common/StatusBadge.vue';
 import CategoryBadge from '@/components/updates/CategoryBadge.vue';

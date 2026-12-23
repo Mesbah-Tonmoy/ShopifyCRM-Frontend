@@ -56,16 +56,29 @@
           </Field>
 
           <Field :data-invalid="!!errors.body_html || undefined">
-            <FieldLabel>Body</FieldLabel>
-            <RichTextEditor
-              v-model="form.body_html"
-              :json="initialJson"
-              placeholder="What changed, why it helps, and where to find it."
-              aria-label="Body"
-              :invalid="!!errors.body_html"
-              :upload-image="announcementService.uploadBodyImage"
-              @update:json="(json) => (form.body_json = json)"
-            />
+            <Tabs v-model="form.body_mode" class="gap-3">
+              <div class="flex flex-wrap items-center gap-2">
+                <FieldLabel>Body</FieldLabel>
+                <span class="flex-1" />
+                <TabsList aria-label="How to write the body">
+                  <TabsTrigger value="editor"><PencilLine />Manual editor</TabsTrigger>
+                  <TabsTrigger value="code"><CodeXml />Code editor</TabsTrigger>
+                </TabsList>
+              </div>
+              <TabsContent value="editor">
+                <RichTextEditor
+                  v-model="form.body_html"
+                  :json="initialJson"
+                  placeholder="What changed, why it helps, and where to find it."
+                  aria-label="Body"
+                  :invalid="!!errors.body_html"
+                  :upload-image="announcementService.uploadBodyImage"
+                  @update:json="(json) => (form.body_json = json)"
+                />
+              </TabsContent>
+              <TabsContent value="code"><AnnouncementCodeEditor v-model="form.body_code" /></TabsContent>
+            </Tabs>
+            <FieldDescription v-if="otherBody">{{ otherBody }}</FieldDescription>
             <FieldError v-if="errors.body_html">{{ errors.body_html }}</FieldError>
           </Field>
 
@@ -120,7 +133,7 @@
               Sent to {{ audienceText }}{{ form.send_email ? ' by bell and email' : '' }}. This can't change after publishing.
             </p>
             <template v-else>
-              <RadioGroup v-model="form.audienceType" class="grid gap-3 sm:grid-cols-2">
+              <RadioGroup v-model="form.audienceType" class="grid gap-3 sm:grid-cols-3">
                 <label
                   v-for="option in audienceOptions"
                   :key="option.value"
@@ -154,6 +167,16 @@
                 </label>
                 <p v-if="roles.length === 0" class="text-sm text-muted-foreground">No roles found.</p>
               </div>
+              <template v-else-if="form.audienceType === 'users'">
+                <p v-if="peopleFailed" class="text-sm text-muted-foreground">
+                  The list of people could not be loaded.
+                  <Button type="button" variant="link" class="h-auto p-0" @click="loadPeople">Try again</Button>
+                </p>
+                <PeoplePicker v-else v-model="form.userIds" :people="people" />
+              </template>
+              <p v-if="form.audienceType !== 'all'" class="text-sm text-muted-foreground">
+                Everyone else can still read it under CRM Updates. They just aren't notified.
+              </p>
               <FieldError v-if="errors.audience">{{ errors.audience }}</FieldError>
 
               <label class="mt-1 flex cursor-pointer items-start gap-3">
@@ -161,6 +184,11 @@
                 <span class="flex flex-col gap-0.5">
                   <span class="text-sm font-medium">Also send by email</span>
                   <span class="text-sm text-muted-foreground">Off by default — the bell is enough for small changes. Turn it on for big launches.</span>
+                  <span v-if="form.send_email" class="text-sm text-muted-foreground">
+                    {{ form.body_mode === 'code'
+                      ? 'The email is your whole design from the Code editor. The cover image and button link are only on the update page.'
+                      : 'The email has the title, the summary and a button to the update.' }}
+                  </span>
                 </span>
               </label>
             </template>
@@ -247,7 +275,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
-import { ArrowLeft, Bell, ImageUp, Send, X } from '@lucide/vue';
+import { ArrowLeft, Bell, CodeXml, ImageUp, PencilLine, Send, X } from '@lucide/vue';
 import { cn } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
@@ -256,22 +284,27 @@ import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel, FieldLegen
 import { Input } from '@/components/ui/input';
 import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group';
 import { Spinner } from '@/components/ui/spinner';
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import PageHeader from '@/components/common/PageHeader.vue';
 import RichTextEditor from '@/components/common/RichTextEditor.vue';
 import StatusBadge from '@/components/common/StatusBadge.vue';
+import AnnouncementCodeEditor from '@/components/updates/AnnouncementCodeEditor.vue';
 import CategoryIcon from '@/components/updates/CategoryIcon.vue';
 import NotificationItem from '@/components/updates/NotificationItem.vue';
+import PeoplePicker from '@/components/updates/PeoplePicker.vue';
 import { ANNOUNCEMENT_CATEGORIES, audienceLabel } from '@/components/updates/announcementMeta';
 import { aclService } from '@/services/aclService';
 import {
   announcementService,
   type Announcement,
   type AnnouncementAudience,
+  type AnnouncementBodyMode,
   type AnnouncementCategory,
   type AnnouncementInput,
+  type AnnouncementPerson,
 } from '@/services/announcementService';
-import type { ApiError } from '@/config/api';
 import type { Role } from '@/types';
+import { useFormErrors } from '@/composables/useFormErrors';
 import { useLeaveGuard } from '@/composables/useLeaveGuard';
 import { useNotificationsStore } from '@/stores/notifications';
 import { confirmDialog } from '@/utils/confirm';
@@ -294,52 +327,83 @@ const busyAction = ref<'save' | 'test' | 'publish' | null>(null);
 const busy = computed(() => busyAction.value !== null || coverBusy.value);
 
 const roles = ref<Role[]>([]);
+/** Who can be picked by name; null until they are loaded. */
+const people = ref<AnnouncementPerson[] | null>(null);
+const peopleFailed = ref(false);
 const initialJson = ref<Record<string, unknown> | null>(null);
 
 const form = reactive({
   title: '',
   category: 'new_feature' as AnnouncementCategory,
   summary: '',
+  /** Which of the two bodies is saved. */
+  body_mode: 'editor' as AnnouncementBodyMode,
+  body_code: '',
   body_html: '',
   body_json: null as Record<string, unknown> | null,
   link_url: '',
   link_label: '',
-  audienceType: 'all' as 'all' | 'roles',
+  audienceType: 'all' as AnnouncementAudience['type'],
   roleIds: [] as number[],
+  userIds: [] as number[],
   send_email: false,
 });
 
-const errors = reactive<Record<string, string>>({});
+const { errors, clearErrors, showErrors } = useFormErrors({
+  title: () => form.title,
+  category: () => form.category,
+  summary: () => form.summary,
+  body_html: () => [form.body_mode, form.body_html, form.body_code],
+  link_url: () => form.link_url,
+  link_label: () => form.link_label,
+  audience: () => [form.audienceType, form.roleIds, form.userIds],
+});
 
 const audienceOptions = [
   { value: 'all', label: 'All users', description: 'Everyone with a CRM login' },
   { value: 'roles', label: 'Specific roles', description: 'Only people with the roles you pick' },
+  { value: 'users', label: 'Specific people', description: 'Only the people you pick' },
 ] as const;
 
 /* -- Derived -- */
-const bodyIsEmpty = computed(() => !form.body_html.replace(/<(?!img)[^>]*>/g, '').trim());
+const body = computed(() => (form.body_mode === 'code' ? form.body_code : form.body_html));
+const isEmptyHtml = (html: string) => {
+  const doc = new DOMParser().parseFromString(html, 'text/html');
+  return !doc.body.textContent?.trim() && !doc.body.querySelector('img');
+};
+const bodyIsEmpty = computed(() => isEmptyHtml(body.value));
+/** Both tabs hold something: say which one counts. */
+const otherBody = computed(() => {
+  if (bodyIsEmpty.value || isEmptyHtml(form.body_mode === 'code' ? form.body_html : form.body_code)) return '';
+  return `Only the ${form.body_mode === 'code' ? 'code' : 'text'} in this tab is saved. The other tab is left out.`;
+});
 const missing = computed(() => {
   const list: string[] = [];
   if (!form.title.trim()) list.push('a title');
   if (bodyIsEmpty.value) list.push('a body');
   if (!isPublished.value && form.audienceType === 'roles' && form.roleIds.length === 0) list.push('at least one role');
+  if (!isPublished.value && form.audienceType === 'users' && form.userIds.length === 0) list.push('at least one person');
   return list;
 });
 const canSubmit = computed(() => missing.value.length === 0);
-const missingText = computed(() => `To ${isPublished.value ? 'save' : 'publish'}, add ${missing.value.join(' and ')}.`);
+const missingText = computed(() => `To ${isPublished.value ? 'save' : 'publish'}, add ${missing.value.join(', ').replace(/, (?=[^,]*$)/, ' and ')}.`);
 
 const previewTitle = computed(() => form.title.trim() || 'Your title appears here');
 const previewSummary = computed(() => {
   if (form.summary.trim()) return form.summary.trim();
-  const doc = new DOMParser().parseFromString(form.body_html || '', 'text/html');
+  const doc = new DOMParser().parseFromString(body.value, 'text/html');
+  doc.querySelectorAll('style, script, title').forEach((el) => el.remove());
   const first = Array.from(doc.body.children).map((el) => el.textContent?.trim() ?? '').find(Boolean) ?? '';
   return first ? (first.length > 160 ? `${first.slice(0, 157)}…` : first) : 'The summary — or the start of the body — appears here.';
 });
 
 const peopleText = (count: number) => (count === 1 ? '1 person' : `${count} people`);
 
-const audience = (): AnnouncementAudience =>
-  form.audienceType === 'roles' ? { type: 'roles', role_ids: form.roleIds } : { type: 'all' };
+const audience = (): AnnouncementAudience => {
+  if (form.audienceType === 'roles') return { type: 'roles', role_ids: form.roleIds };
+  if (form.audienceType === 'users') return { type: 'users', user_ids: form.userIds };
+  return { type: 'all' };
+};
 
 const audienceText = computed(() =>
   audienceLabel(audience(), Object.fromEntries(roles.value.map((role) => [role.id, role.name]))),
@@ -379,7 +443,7 @@ const refreshCount = () => {
   countTimer = window.setTimeout(fetchCount, 250);
 };
 
-watch(() => [form.audienceType, form.roleIds.join(',')], refreshCount);
+watch(() => [form.audienceType, form.roleIds.join(','), form.userIds.join(',')], refreshCount);
 onBeforeUnmount(() => window.clearTimeout(countTimer));
 
 /* -- Dirty tracking (warn before leaving with unsaved changes) -- */
@@ -453,24 +517,14 @@ const payload = (): AnnouncementInput => ({
   title: form.title.trim(),
   category: form.category,
   summary: form.summary.trim() || null,
-  body_html: form.body_html,
-  body_json: form.body_json,
+  body_mode: form.body_mode,
+  body_html: body.value,
+  body_json: form.body_mode === 'code' ? null : form.body_json,
   link_url: form.link_url.trim() || null,
   link_label: form.link_url.trim() ? form.link_label.trim() || null : null,
   audience: audience(),
   send_email: form.send_email,
 });
-
-const showErrors = (error: unknown) => {
-  Object.keys(errors).forEach((key) => delete errors[key]);
-  const apiErrors = (error as ApiError).errors;
-  if (apiErrors) {
-    for (const [key, messages] of Object.entries(apiErrors)) {
-      const field = key.startsWith('audience') ? 'audience' : key;
-      errors[field] = messages[0] ?? '';
-    }
-  }
-};
 
 /** A cover picked before the draft existed; kept for the next save if it fails. */
 const uploadPendingCover = async () => {
@@ -491,7 +545,7 @@ const save = async (): Promise<boolean> => {
     const response = id.value === null
       ? await announcementService.create(payload())
       : await announcementService.update(id.value, payload());
-    Object.keys(errors).forEach((key) => delete errors[key]);
+    clearErrors();
     record.value = response.data;
     id.value = response.data.id;
     saved.value = snapshot();
@@ -566,18 +620,40 @@ const publish = async () => {
 };
 
 /* -- Loading -- */
+const loadPeople = async () => {
+  peopleFailed.value = false;
+  try {
+    people.value = (await announcementService.people()).data;
+  } catch {
+    peopleFailed.value = true;
+    return;
+  }
+  // Someone picked earlier who has left since: they can't be unticked here.
+  if (isPublished.value) return;
+  const unchanged = !dirty.value;
+  form.userIds = form.userIds.filter((userId) => people.value?.some((person) => person.id === userId));
+  if (unchanged) saved.value = snapshot();
+};
+/** Only when they are needed. */
+watch(() => form.audienceType, (type) => {
+  if (type === 'users' && !people.value && !isPublished.value) loadPeople();
+});
+
 const fill = (data: Announcement) => {
   record.value = data;
   initialJson.value = data.body_json ?? null;
   form.title = data.title;
   form.category = data.category;
   form.summary = data.summary ?? '';
-  form.body_html = data.body_html;
+  form.body_mode = data.body_mode;
+  form.body_code = data.body_mode === 'code' ? data.body_html : '';
+  form.body_html = data.body_mode === 'code' ? '' : data.body_html;
   form.body_json = data.body_json ?? null;
   form.link_url = data.link_url ?? '';
   form.link_label = data.link_label ?? '';
   form.audienceType = data.audience?.type ?? 'all';
   form.roleIds = data.audience?.type === 'roles' ? [...data.audience.role_ids] : [];
+  form.userIds = data.audience?.type === 'users' ? [...data.audience.user_ids] : [];
   form.send_email = !!data.send_email;
   setCoverPreview(data.image_url);
   saved.value = snapshot();

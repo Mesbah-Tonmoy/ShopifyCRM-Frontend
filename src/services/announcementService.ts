@@ -5,7 +5,19 @@ import { toQuery } from '@/utils/query';
 export type AnnouncementCategory = 'new_feature' | 'improvement' | 'fix' | 'maintenance';
 export type AnnouncementStatus = 'draft' | 'published';
 
-export type AnnouncementAudience = { type: 'all' } | { type: 'roles'; role_ids: number[] };
+/** How the body was written. Code is shown in a frame of its own. */
+export type AnnouncementBodyMode = 'editor' | 'code';
+
+export type AnnouncementAudience = { type: 'all' } | { type: 'roles'; role_ids: number[] } | { type: 'users'; user_ids: number[] };
+
+/** Someone an update can be sent to by name. */
+export interface AnnouncementPerson {
+  id: number;
+  name: string;
+  email: string;
+  image: string | null;
+  roles: string[];
+}
 
 /** A CRM Update. The editor fields are present only for super admins. */
 export interface Announcement {
@@ -15,6 +27,7 @@ export interface Announcement {
   category_label: string;
   summary: string | null;
   excerpt: string;
+  body_mode: AnnouncementBodyMode;
   body_html: string;
   image_url: string | null;
   link_url: string | null;
@@ -35,6 +48,7 @@ export interface AnnouncementInput {
   title: string;
   category: AnnouncementCategory;
   summary: string | null;
+  body_mode: AnnouncementBodyMode;
   body_html: string;
   body_json: Record<string, unknown> | null;
   link_url: string | null;
@@ -84,6 +98,11 @@ export const announcementService = {
     return apiService.post<null>(`/announcements/${id}/test`);
   },
 
+  /** Everyone but you and people who haven't accepted their invite yet. */
+  people(): Promise<ApiResponse<AnnouncementPerson[]>> {
+    return apiService.get<AnnouncementPerson[]>('/announcements/people');
+  },
+
   audienceCount(audience: AnnouncementAudience): Promise<ApiResponse<{ count: number }>> {
     return apiService.post<{ count: number }>('/announcements/audience-count', audience);
   },
@@ -96,6 +115,11 @@ export const announcementService = {
 
   removeCover(id: number): Promise<ApiResponse<null>> {
     return apiService.delete<null>(`/announcements/${id}/image`);
+  },
+
+  /** Code as readers will see it (`body`), and `html`: the code with the images inside it saved as files. */
+  previewCode(html: string): Promise<ApiResponse<{ html: string; body: string; removed: string[] }>> {
+    return apiService.post<{ html: string; body: string; removed: string[] }>('/announcements/code-preview', { html });
   },
 
   /** An image placed inside the body by the editor; returns its public URL. */

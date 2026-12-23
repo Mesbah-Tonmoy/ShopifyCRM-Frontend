@@ -142,12 +142,12 @@ import SpamCheckDialog from '@/components/campaigns/SpamCheckDialog.vue';
 import StepFooter from '@/components/campaigns/StepFooter.vue';
 import { emptyAudience, plural } from '@/components/campaigns/campaignMeta';
 import { countdownTooEarly } from '@/components/campaigns/countdown';
-import { contentPayload, contentSnapshot, emptyContent, missingBody, parseEmails, toContentForm, withDesignSaved } from '@/components/campaigns/emailContent';
-import type { ApiError } from '@/config/api';
+import { contentErrorFields, contentPayload, contentSnapshot, emptyContent, missingBody, parseEmails, toContentForm, withDesignSaved } from '@/components/campaigns/emailContent';
 import { useCampaignSettings } from '@/composables/useCampaignSettings';
 import { useCodeEditor } from '@/composables/useCodeEditor';
 import { useEmailDesign } from '@/composables/useEmailDesign';
 import { useEmailPreview } from '@/composables/useEmailPreview';
+import { useFormErrors } from '@/composables/useFormErrors';
 import { useLeaveGuard } from '@/composables/useLeaveGuard';
 import { useSpamCheck } from '@/composables/useSpamCheck';
 import { campaignService, type NewInstallsDraft } from '@/services/campaignService';
@@ -177,7 +177,7 @@ const campaignRoute = { name: 'campaign-detail', params: { id: campaignId }, que
 
 const draft = ref<NewInstallsDraft | null>(null);
 const form = reactive(emptyContent());
-const errors = reactive<Record<string, string>>({});
+const { errors, clearErrors, showErrors } = useFormErrors(contentErrorFields(form));
 const step = ref<string>('content');
 const viewing = ref<number | null>(null);
 const testEmails = ref(authStore.user?.email ?? '');
@@ -258,7 +258,7 @@ const run = async (action: NonNullable<typeof busyAction.value>, task: () => Pro
 
 /** False, with the errors shown, when it failed. */
 const save = async (): Promise<boolean> => {
-  Object.keys(errors).forEach((key) => delete errors[key]);
+  clearErrors();
   try {
     const { data } = await campaignService.updateNewInstallsDraft(campaignId, sendId, contentPayload(form));
     // Not body_json: the editor holds the newer document.
@@ -267,7 +267,7 @@ const save = async (): Promise<boolean> => {
     designed.value = false;
     return true;
   } catch (error) {
-    for (const [key, messages] of Object.entries((error as ApiError).errors ?? {})) errors[key] = messages[0] ?? '';
+    showErrors(error);
     if (Object.keys(errors).length) step.value = 'content';
     toast.error('Could not save', { description: errorMessage(error, 'Please check the form.') });
     return false;

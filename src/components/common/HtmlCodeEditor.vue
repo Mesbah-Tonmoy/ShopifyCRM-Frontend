@@ -12,7 +12,17 @@ import { Decoration, EditorView, type DecorationSet } from '@codemirror/view';
 import { tags } from '@lezer/highlight';
 
 /** CodeMirror for HTML, in the app's colours. Import it lazily: it is large. */
-const props = withDefaults(defineProps<{ modelValue: string; readonly?: boolean; /** Lines to mark as changed, counted from 0. */ marks?: number[] }>(), { readonly: false, marks: () => [] });
+const props = withDefaults(
+  defineProps<{
+    modelValue: string;
+    readonly?: boolean;
+    /** Lines to mark as changed, counted from 0. */
+    marks?: number[];
+    /** For screen readers. */
+    label?: string;
+  }>(),
+  { readonly: false, marks: () => [], label: 'HTML code' },
+);
 /** Only what is typed or inserted here; not a change that came from outside. */
 const emit = defineEmits<{ 'update:modelValue': [text: string]; focus: [] }>();
 
@@ -72,7 +82,7 @@ onMounted(() => {
       marked,
       editable.of(EditorState.readOnly.of(props.readonly)),
       EditorView.lineWrapping,
-      EditorView.contentAttributes.of({ 'aria-label': 'HTML of the email' }),
+      EditorView.contentAttributes.of({ 'aria-label': props.label }),
       EditorView.updateListener.of((update) => {
         if (update.docChanged && !update.transactions.some((transaction) => transaction.annotation(fromOutside))) emit('update:modelValue', update.state.doc.toString());
         if (update.focusChanged && update.view.hasFocus) emit('focus');

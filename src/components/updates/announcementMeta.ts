@@ -25,9 +25,10 @@ export const categoryMeta = (category: string): CategoryMeta | undefined =>
 /** Tinted tile behind the category icon when an update has no cover image. */
 export const categoryTileClass = (category: string): string => toneBadgeClasses[categoryMeta(category)?.tone ?? 'neutral'];
 
-/** "all users", the picked roles' names, or "selected roles" while names load. */
+/** "all users", "3 chosen people", the picked roles' names, or "selected roles" while names load. */
 export const audienceLabel = (audience: AnnouncementAudience | undefined, roleNames: Record<number, string>): string => {
   if (!audience || audience.type === 'all') return 'all users';
+  if (audience.type === 'users') return audience.user_ids.length === 1 ? '1 chosen person' : `${audience.user_ids.length} chosen people`;
   const names = audience.role_ids.map((id) => roleNames[id]).filter(Boolean);
   return names.length ? names.join(', ') : 'selected roles';
 };

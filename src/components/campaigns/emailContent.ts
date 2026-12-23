@@ -50,6 +50,15 @@ export const contentPayload = (form: EmailContentForm): EmailContent => ({
   body_json: form.body_json,
 });
 
+/** What each error on the content step is about, for useFormErrors. */
+export const contentErrorFields = (form: EmailContentForm) => ({
+  subject: () => form.subject,
+  preheader: () => form.preheader,
+  from_name: () => form.from_name,
+  reply_to: () => form.reply_to,
+  body_html: () => [form.content_mode, form.body_html, form.template_html],
+});
+
 /** The form as text, to tell whether something is unsaved. */
 export const contentSnapshot = (form: EmailContentForm): string => JSON.stringify({ ...form, body_json: null, template_html: null });
 

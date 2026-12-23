@@ -168,7 +168,7 @@ import SpamCheckDialog from '@/components/campaigns/SpamCheckDialog.vue';
 import StepFooter from '@/components/campaigns/StepFooter.vue';
 import TrackingSettings from '@/components/campaigns/TrackingSettings.vue';
 import { emptyAudience, plural } from '@/components/campaigns/campaignMeta';
-import { contentPayload, contentSnapshot, emptyContent, missingBody, parseEmails, sentHtml, toContentForm, withDesignSaved } from '@/components/campaigns/emailContent';
+import { contentErrorFields, contentPayload, contentSnapshot, emptyContent, missingBody, parseEmails, sentHtml, toContentForm, withDesignSaved } from '@/components/campaigns/emailContent';
 import { afterInstalling, newInstallsIncomplete, newInstallsProblem, untilText } from '@/components/campaigns/newInstalls';
 import { goesOutText, sendNowTiming, timingProblem } from '@/components/campaigns/sendTiming';
 import {
@@ -181,12 +181,12 @@ import {
   type CampaignTracking,
   type NewInstallSettings,
 } from '@/services/campaignService';
-import type { ApiError } from '@/config/api';
 import { countdownTooEarly } from '@/components/campaigns/countdown';
 import { useCampaignSettings } from '@/composables/useCampaignSettings';
 import { useCodeEditor } from '@/composables/useCodeEditor';
 import { useEmailDesign } from '@/composables/useEmailDesign';
 import { useEmailPreview } from '@/composables/useEmailPreview';
+import { useFormErrors } from '@/composables/useFormErrors';
 import { useLeaveGuard } from '@/composables/useLeaveGuard';
 import { useSpamCheck } from '@/composables/useSpamCheck';
 import { useAuthStore } from '@/stores/auth';
@@ -228,7 +228,12 @@ const form = reactive({
   new_installs: null as NewInstallSettings | null,
 });
 
-const errors = reactive<Record<string, string>>({});
+const { errors, clearErrors, showErrors } = useFormErrors({
+  name: () => form.name,
+  ...contentErrorFields(form),
+  audience: () => form.audience,
+  new_installs: () => form.new_installs,
+});
 
 const testEmails = ref(authStore.user?.email ?? '');
 
@@ -413,17 +418,8 @@ const payload = (): CampaignInput => ({
   ...form.timing,
 });
 
-const clearErrors = () => Object.keys(errors).forEach((key) => delete errors[key]);
-
-const showErrors = (error: unknown) => {
-  clearErrors();
-  const apiErrors = (error as ApiError).errors;
-  if (!apiErrors) return;
-  for (const [key, messages] of Object.entries(apiErrors)) {
-    const card = ['audience', 'new_installs'].find((name) => key.startsWith(name));
-    errors[card ?? key] = messages[0] ?? '';
-  }
-  // Show the step that holds the first problem.
+/** Open the step that holds the first problem. */
+const openErrorStep = () => {
   step.value = errors.name || errors.subject || errors.preheader || errors.body_html || errors.from_name || errors.reply_to
     ? 'content'
     : errors.audience ? 'audience' : errors.new_installs ? 'review' : step.value;
@@ -458,6 +454,7 @@ const save = async (): Promise<boolean> => {
     return true;
   } catch (error) {
     showErrors(error);
+    openErrorStep();
     toast.error('Could not save', { description: errorMessage(error, 'Please check the form.') });
     return false;
   }

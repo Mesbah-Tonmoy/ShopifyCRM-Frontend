@@ -40,7 +40,7 @@
       </div>
 
       <div class="relative min-h-0 flex-1">
-        <HtmlCodeEditor ref="code" :model-value="editor.text" :marks="editor.marks" :readonly="editor.busy" @update:model-value="editor.type" @focus="touched = true" />
+        <HtmlCodeEditor ref="code" label="HTML of the email" :model-value="editor.text" :marks="editor.marks" :readonly="editor.busy" @update:model-value="editor.type" @focus="touched = true" />
         <div v-if="editor.blank && !editor.busy" class="pointer-events-none absolute inset-0 flex flex-col items-center justify-center gap-2 px-6 text-center">
           <p class="text-base font-medium">Paste or write your HTML here</p>
           <p class="max-w-sm text-muted-foreground">Or begin with one of these and change it as you like.</p>
@@ -135,7 +135,7 @@ const props = defineProps<{
 const emit = defineEmits<{ close: [] }>();
 
 // The code editor is large; it is loaded the first time it is needed.
-const HtmlCodeEditor = defineAsyncComponent(() => import('./HtmlCodeEditor.vue'));
+const HtmlCodeEditor = defineAsyncComponent(() => import('@/components/common/HtmlCodeEditor.vue'));
 
 /* -- Panes. The preview is always there where it fits, and a tab where it does not -- */
 const isWide = useMediaQuery('(min-width: 1024px)');
