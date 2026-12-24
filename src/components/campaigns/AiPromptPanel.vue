@@ -36,10 +36,10 @@
           </li>
 
           <li v-if="item.run.status === 'completed'" class="flex flex-col items-start gap-3">
-            <p class="text-sm leading-6 break-words">{{ item.run.message }}<template v-if="item.run.id === design.filledBy"> The subject and preview text are filled in too.</template></p>
-            <div v-if="item.run.id === latest?.id && suggestion" class="flex w-full flex-wrap items-center gap-2 rounded-xl border px-3 py-2">
-              <span class="min-w-0 flex-1 text-sm break-words"><span class="text-muted-foreground">Suggested subject: </span>{{ suggestion.subject }}</span>
-              <Button variant="outline" size="sm" @click="useSuggestion">Use it</Button>
+            <p class="text-sm leading-6 break-words">{{ item.run.message }}</p>
+            <div v-if="item.run.id === design.suggestion?.run" class="flex w-full flex-wrap items-center gap-2 rounded-xl border px-3 py-2">
+              <span class="min-w-0 flex-1 text-sm break-words"><span class="text-muted-foreground">Suggested subject: </span>{{ design.suggestion.subject }}</span>
+              <Button variant="outline" size="sm" @click="design.useSuggestion()">Use it</Button>
             </div>
             <div v-if="item.version" class="flex max-w-full flex-wrap items-center gap-2">
               <VersionChip :version="item.version" :current="design.state.version_id" :disabled="locked" @use="editor.use" />
@@ -261,17 +261,6 @@ watch(
 
 /** OpenAI's own messages do not always end with a full stop. */
 const sentence = (text: string) => (/[.!?]$/.test(text) ? text : `${text}.`);
-
-/** The last answer's subject, while it differs from what is in the field. */
-const suggestion = computed(() => {
-  const version = props.design.state.versions.find((item) => item.id === latest.value?.version_id);
-  return version?.subject && version.subject !== content.value.subject.trim() ? version : null;
-});
-const useSuggestion = () => {
-  const { subject, preheader } = suggestion.value!;
-  content.value.subject = subject!;
-  if (!content.value.preheader.trim()) content.value.preheader = preheader ?? '';
-};
 
 /* -- What an answer changed -- */
 const seeLabel = (versionId: number) => {

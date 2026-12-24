@@ -15,7 +15,14 @@
 
     <div class="mb-4 flex flex-wrap items-center gap-3">
       <SearchInput v-model="search" placeholder="Search campaigns" container-class="w-full sm:w-72" />
-      <SelectInput v-model="status" :options="statusOptions" select-class="w-44" />
+      <!-- Scrolls sideways where the tabs do not fit. -->
+      <Tabs v-model="status" class="max-w-full min-w-0">
+        <div class="no-scrollbar overflow-x-auto overflow-y-hidden">
+          <TabsList aria-label="Status">
+            <TabsTrigger v-for="option in statusOptions" :key="option.value" :value="option.value">{{ option.label }}</TabsTrigger>
+          </TabsList>
+        </div>
+      </Tabs>
     </div>
 
     <Card class="gap-0 overflow-hidden py-0">
@@ -135,10 +142,10 @@ import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from '@/components/ui/empty';
 import { Table, TableBody, TableCell, TableEmpty, TableHead, TableHeader, TableRow } from '@/components/ui/table';
+import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import AppPagination from '@/components/common/AppPagination.vue';
 import PageHeader from '@/components/common/PageHeader.vue';
 import SearchInput from '@/components/common/SearchInput.vue';
-import SelectInput from '@/components/common/SelectInput.vue';
 import SkeletonLoader from '@/components/common/SkeletonLoader.vue';
 import CampaignProgress from '@/components/campaigns/CampaignProgress.vue';
 import CampaignStatusBadge from '@/components/campaigns/CampaignStatusBadge.vue';
@@ -166,7 +173,7 @@ const rangeFrom = ref<number | null>(null);
 const rangeTo = ref<number | null>(null);
 
 const statusOptions: { value: CampaignStatus | 'all'; label: string }[] = [
-  { value: 'all', label: 'All statuses' },
+  { value: 'all', label: 'All' },
   ...(Object.entries(CAMPAIGN_STATUS) as [CampaignStatus, { label: string }][]).map(([value, meta]) => ({ value, label: meta.label })),
 ];
 

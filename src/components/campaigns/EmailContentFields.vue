@@ -10,6 +10,10 @@
       </div>
       <Input id="campaign-subject" v-model="content.subject" maxlength="255" placeholder="e.g. {{store_name}}, a gift for the holidays" :aria-invalid="!!errors.subject" />
       <FieldError v-if="errors.subject">{{ errors.subject }}</FieldError>
+      <div v-if="!content.subject.trim() && design.suggestion" class="flex flex-wrap items-center gap-2 rounded-xl border px-3 py-2">
+        <span class="min-w-0 flex-1 text-sm break-words"><span class="text-muted-foreground">Suggested by the AI: </span>{{ design.suggestion.subject }}</span>
+        <Button variant="outline" size="sm" @click="design.useSuggestion()">Use it</Button>
+      </div>
     </Field>
 
     <Field :data-invalid="!!errors.preheader || undefined">
@@ -29,9 +33,9 @@
           <FieldLabel>Body</FieldLabel>
           <span class="flex-1" />
           <TabsList aria-label="How to write the body">
-            <TabsTrigger value="editor"><PencilLine />Manual editor</TabsTrigger>
             <!-- Opens the window each time, not only when it was the other one. -->
             <TabsTrigger value="template" @click="editor.show()"><CodeXml />Code editor</TabsTrigger>
+            <TabsTrigger value="editor"><PencilLine />Manual editor</TabsTrigger>
           </TabsList>
         </div>
 
@@ -89,6 +93,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
 import { CodeXml, PencilLine } from '@lucide/vue';
+import { Button } from '@/components/ui/button';
 import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel, FieldLegend, FieldSet } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';

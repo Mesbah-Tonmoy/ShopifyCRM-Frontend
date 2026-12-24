@@ -25,7 +25,7 @@ export const emptyContent = (): EmailContentForm => ({
   from_name: '',
   from_email: '',
   reply_to: '',
-  content_mode: 'editor',
+  content_mode: 'template',
   body_html: '',
   body_json: null,
   template_html: '',

@@ -51,9 +51,56 @@ const theme = EditorView.theme({
     backgroundColor: 'color-mix(in oklab, var(--primary) 25%, transparent)',
   },
   '.cm-changed': { backgroundColor: 'color-mix(in oklab, var(--primary) 16%, transparent)' },
-  '.cm-panels': { backgroundColor: 'var(--popover)', color: 'var(--popover-foreground)' },
+  // The search bar (Ctrl+F) and "go to line": CodeMirror's own look is for light pages only.
+  '.cm-panels': { backgroundColor: 'var(--popover)', color: 'var(--popover-foreground)', fontFamily: 'inherit' },
+  '.cm-panels.cm-panels-bottom': { borderTop: '1px solid var(--border)' },
+  '.cm-panels.cm-panels-top': { borderBottom: '1px solid var(--border)' },
+  '.cm-panel.cm-search': { padding: '8px 32px 8px 12px' },
+  '.cm-panel.cm-search input, .cm-panel.cm-search button, .cm-panel.cm-search label': { margin: '4px 8px 4px 0' },
+  '.cm-panel.cm-search label': { display: 'inline-flex', alignItems: 'center', gap: '6px', verticalAlign: 'middle', fontSize: '13px' },
+  '.cm-panel.cm-search input[type=checkbox]': { margin: '0', accentColor: 'var(--primary)' },
+  '.cm-panel.cm-search [name=close]': { top: '8px', right: '12px', margin: '0', fontSize: '18px', lineHeight: '1', color: 'var(--muted-foreground)', cursor: 'pointer' },
+  '.cm-panel.cm-search [name=close]:hover': { color: 'var(--foreground)' },
+  '.cm-textfield': {
+    height: '30px',
+    padding: '0 12px',
+    fontSize: '13px',
+    color: 'var(--foreground)',
+    backgroundColor: 'color-mix(in oklab, var(--input) 30%, transparent)',
+    border: '1px solid var(--border)',
+    borderRadius: '999px',
+  },
+  '.cm-textfield::placeholder': { color: 'var(--muted-foreground)' },
+  '.cm-button': {
+    height: '30px',
+    padding: '0 12px',
+    fontSize: '13px',
+    fontWeight: '500',
+    color: 'var(--foreground)',
+    background: 'color-mix(in oklab, var(--input) 30%, transparent)',
+    border: '1px solid var(--border)',
+    borderRadius: '999px',
+    cursor: 'pointer',
+  },
+  '.cm-button:hover, .cm-button:active': { background: 'var(--muted)' },
+  '.cm-textfield:focus-visible, .cm-button:focus-visible, .cm-panel.cm-search [name=close]:focus-visible': {
+    outline: '2px solid var(--ring)',
+    outlineOffset: '1px',
+  },
   '.cm-tooltip': { backgroundColor: 'var(--popover)', color: 'var(--popover-foreground)', border: '1px solid var(--border)', borderRadius: '8px' },
 });
+
+/** Its own words for the search bar, in plainer ones. */
+const phrases = {
+  next: 'Next',
+  previous: 'Previous',
+  all: 'Select all',
+  'match case': 'Match case',
+  regexp: 'Regex',
+  'by word': 'Whole words',
+  replace: 'Replace',
+  'replace all': 'Replace all',
+};
 
 const fromOutside = Annotation.define<boolean>();
 const editable = new Compartment();
@@ -84,6 +131,7 @@ onMounted(() => {
       marked,
       editable.of(EditorState.readOnly.of(props.readonly)),
       EditorView.lineWrapping,
+      EditorState.phrases.of(phrases),
       EditorView.clipboardInputFilter.of((text) => props.pasted?.(text) ?? text),
       EditorView.contentAttributes.of({ 'aria-label': props.label }),
       EditorView.updateListener.of((update) => {

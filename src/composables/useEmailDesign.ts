@@ -1,6 +1,6 @@
 import { computed, onBeforeUnmount, reactive, ref, shallowRef } from 'vue';
 import type { EmailContentForm } from '@/components/campaigns/emailContent';
-import { campaignService, type CountdownConfig, type Design, type DesignRun, type DesignVersion } from '@/services/campaignService';
+import { campaignService, type CountdownConfig, type Design, type DesignRun } from '@/services/campaignService';
 import echo from '@/utils/echo';
 import { errorMessage } from '@/utils/errors';
 import { browserTimezone } from '@/utils/timezone';
@@ -22,7 +22,7 @@ export interface DesignRequest {
 interface Options {
   /** The email edited for new installs; null is the campaign's own. */
   sendId: number | null;
-  /** The page's reactive form: gets the HTML in use, and a subject if it has none. */
+  /** The page's reactive form: gets the HTML in use. */
   form: EmailContentForm;
   /** A new design was saved, and with it that the design is what is sent. */
   onSaved: () => void;
@@ -42,23 +42,30 @@ export function useEmailDesign({ sendId, form, onSaved }: Options) {
   const working = ref(false);
   /** The request being written. Here, so it survives closing the window. */
   const draft = reactive({ prompt: '', images: [] as DesignRun['images'], countdown: null as CountdownConfig | null });
-  /** The answer whose subject went into the form. */
-  const filledBy = ref<number | null>(null);
   let timer: number | undefined;
   let request = 0;
   let left = false;
-  /** Asked for here, so its result is news. */
-  const awaited = new Set<number>();
 
   const active = computed(() => state.value.runs.find((run) => run.status === 'queued' || run.status === 'running') ?? null);
   const current = computed(() => state.value.versions.find((version) => version.id === state.value.version_id) ?? null);
 
-  /** The first design comes with a subject and preview text, when there is none yet. */
-  const fillSubject = (run: DesignRun, version?: DesignVersion) => {
-    if (form.subject.trim() || !version?.subject) return;
-    form.subject = version.subject;
-    if (!form.preheader.trim()) form.preheader = version.preheader ?? '';
-    filledBy.value = run.id;
+  /**
+   * The AI's latest subject, to pick by hand: while there is none, or when it
+   * was asked for one.
+   */
+  const suggestion = computed(() => {
+    const now = form.subject.trim();
+    const run = state.value.runs.filter(({ status }) => status === 'completed').pop();
+    const version = state.value.versions.find(({ id }) => id === run?.version_id);
+    if (!run || !version?.subject || version.subject === now || (now && !/subject/i.test(run.prompt))) return null;
+    return { run: run.id, subject: version.subject, preheader: version.preheader ?? '' };
+  });
+  /** Its preview text goes with it, unless there is one. */
+  const useSuggestion = () => {
+    if (!suggestion.value) return;
+    const { subject, preheader } = suggestion.value;
+    form.subject = subject;
+    if (!form.preheader.trim()) form.preheader = preheader;
   };
 
   const apply = (data: Design) => {
@@ -67,14 +74,6 @@ export function useEmailDesign({ sendId, form, onSaved }: Options) {
     loaded.value = true;
     failed.value = false;
     form.template_html = data.html ?? '';
-
-    for (const run of data.runs) {
-      if (run.status === 'queued' || run.status === 'running') {
-        awaited.add(run.id);
-      } else if (awaited.delete(run.id) && run.status === 'completed') {
-        fillSubject(run, data.versions.find((version) => version.id === run.version_id));
-      }
-    }
 
     window.clearTimeout(timer);
     if (active.value && !left) timer = window.setTimeout(refresh, POLL_MS);
@@ -137,7 +136,7 @@ export function useEmailDesign({ sendId, form, onSaved }: Options) {
   const save = (html: string, note?: string) => change((id) => campaignService.saveDesignVersion(id, sendId, html, note), 'Could not save the code');
   const use = (versionId: number) => change((id) => campaignService.useDesignVersion(id, sendId, versionId), 'Could not switch the version');
 
-  return reactive({ campaignId, state, loaded, failed, working, active, current, draft, filledBy, open, refresh, generate, stop, save, use });
+  return reactive({ campaignId, state, loaded, failed, working, active, current, draft, suggestion, useSuggestion, open, refresh, generate, stop, save, use });
 }
 
 export type EmailDesign = ReturnType<typeof useEmailDesign>;
