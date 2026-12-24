@@ -6,6 +6,7 @@ export interface EmailContentForm {
   subject: string;
   preheader: string;
   from_name: string;
+  from_email: string;
   reply_to: string;
   /** Which of the two below is sent. */
   content_mode: ContentMode;
@@ -22,6 +23,7 @@ export const emptyContent = (): EmailContentForm => ({
   subject: '',
   preheader: '',
   from_name: '',
+  from_email: '',
   reply_to: '',
   content_mode: 'editor',
   body_html: '',
@@ -33,6 +35,7 @@ export const toContentForm = (data: Partial<EmailContent> & { template_html?: st
   subject: data.subject ?? '',
   preheader: data.preheader ?? '',
   from_name: data.from_name ?? '',
+  from_email: data.from_email ?? '',
   reply_to: data.reply_to ?? '',
   content_mode: data.content_mode ?? 'editor',
   body_html: data.body_html ?? '',
@@ -44,6 +47,7 @@ export const contentPayload = (form: EmailContentForm): EmailContent => ({
   subject: form.subject.trim() || null,
   preheader: form.preheader.trim() || null,
   from_name: form.from_name.trim() || null,
+  from_email: form.from_email.trim() || null,
   reply_to: form.reply_to.trim() || null,
   content_mode: form.content_mode,
   body_html: form.body_html || null,
@@ -55,6 +59,7 @@ export const contentErrorFields = (form: EmailContentForm) => ({
   subject: () => form.subject,
   preheader: () => form.preheader,
   from_name: () => form.from_name,
+  from_email: () => form.from_email,
   reply_to: () => form.reply_to,
   body_html: () => [form.content_mode, form.body_html, form.template_html],
 });

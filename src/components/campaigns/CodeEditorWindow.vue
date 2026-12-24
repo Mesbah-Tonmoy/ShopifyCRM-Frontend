@@ -40,7 +40,7 @@
       </div>
 
       <div class="relative min-h-0 flex-1">
-        <HtmlCodeEditor ref="code" label="HTML of the email" :model-value="editor.text" :marks="editor.marks" :readonly="editor.busy" @update:model-value="editor.type" @focus="touched = true" />
+        <HtmlCodeEditor ref="code" label="HTML of the email" :model-value="editor.text" :marks="editor.marks" :readonly="editor.busy" :pasted="pasted" @update:model-value="editor.type" @focus="touched = true" />
         <div v-if="editor.blank && !editor.busy" class="pointer-events-none absolute inset-0 flex flex-col items-center justify-center gap-2 px-6 text-center">
           <p class="text-base font-medium">Paste or write your HTML here</p>
           <p class="max-w-sm text-muted-foreground">Or begin with one of these and change it as you like.</p>
@@ -111,6 +111,7 @@ import type { CodeEditor } from '@/composables/useCodeEditor';
 import type { EmailDesign } from '@/composables/useEmailDesign';
 import { useEmailPreview } from '@/composables/useEmailPreview';
 import type { CampaignAudience } from '@/services/campaignService';
+import { toast } from '@/utils/toast';
 import AiPromptPanel from './AiPromptPanel.vue';
 import CountdownDialog from './CountdownDialog.vue';
 import FooterAlert from './FooterAlert.vue';
@@ -121,7 +122,7 @@ import VariablePicker from './VariablePicker.vue';
 import VersionMenu from './VersionMenu.vue';
 import { imageTag } from './designCode';
 import { PREVIEW_PLACEHOLDER, replaceHint, type EmailContentForm } from './emailContent';
-import { basicLayout, UNSUBSCRIBE_LINK } from './emailFooter';
+import { basicLayout, UNSUBSCRIBE_LINK, withOwnLink } from './emailFooter';
 
 /** The inside of CodeEditorDialog: the code or the AI prompt on the left, the email on the right. */
 const props = defineProps<{
@@ -173,6 +174,13 @@ const insert = (value: string) => code.value?.insert(value);
 const addImage = async () => {
   const item = await pickImage();
   if (item) insert(imageTag(item));
+};
+
+/** Code from MailerLite has an unsubscribe link that only works there. */
+const pasted = (text: string): string => {
+  const own = withOwnLink(text);
+  if (own !== text) toast.info('Unsubscribe link changed', { description: "MailerLite's code for it does not work here, so ours was put in its place." });
+  return own;
 };
 
 /** Show the changed lines, once: when the code is on screen. */

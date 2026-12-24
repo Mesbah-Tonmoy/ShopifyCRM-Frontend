@@ -61,12 +61,17 @@
 
     <FieldSet class="gap-3">
       <FieldLegend variant="label">Sender</FieldLegend>
-      <FieldDescription>Optional. Left empty, the active email provider's sender name and reply-to are used.</FieldDescription>
+      <FieldDescription>Optional. Left empty, the active email provider's sender and reply-to are used.</FieldDescription>
       <div class="grid gap-4 sm:grid-cols-2">
         <Field :data-invalid="!!errors.from_name || undefined">
           <FieldLabel for="campaign-from-name">From name</FieldLabel>
           <Input id="campaign-from-name" v-model="content.from_name" maxlength="100" placeholder="e.g. The Upsell Pro team" />
           <FieldError v-if="errors.from_name">{{ errors.from_name }}</FieldError>
+        </Field>
+        <Field :data-invalid="!!errors.from_email || undefined">
+          <FieldLabel for="campaign-from-email">From email</FieldLabel>
+          <Input id="campaign-from-email" v-model="content.from_email" type="email" maxlength="255" :placeholder="defaultFrom" :aria-invalid="!!errors.from_email" />
+          <FieldError v-if="errors.from_email">{{ errors.from_email }}</FieldError>
         </Field>
         <Field :data-invalid="!!errors.reply_to || undefined">
           <FieldLabel for="campaign-reply-to">Reply-to address</FieldLabel>
@@ -74,12 +79,15 @@
           <FieldError v-if="errors.reply_to">{{ errors.reply_to }}</FieldError>
         </Field>
       </div>
+      <FieldDescription v-if="otherDomain">
+        Set up {{ otherDomain }} with your email provider first, or it may refuse the emails. Send yourself a test to be sure.
+      </FieldDescription>
     </FieldSet>
   </FieldGroup>
 </template>
 
 <script setup lang="ts">
-import { ref } from 'vue';
+import { computed, ref } from 'vue';
 import { CodeXml, PencilLine } from '@lucide/vue';
 import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel, FieldLegend, FieldSet } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
@@ -100,18 +108,27 @@ import type { EmailContentForm } from './emailContent';
  * and for an email edited for new installs. The default slot puts fields of
  * the page's own on top.
  */
-defineProps<{
+const props = defineProps<{
   errors: Record<string, string>;
   design: EmailDesign;
   editor: CodeEditor;
   /** False for a new campaign that was not saved yet. */
   hasCampaign: boolean;
+  /** The email provider's address; not there until it is loaded. */
+  defaultFrom?: string;
 }>();
 /** The page's reactive form, changed in place. */
 const content = defineModel<EmailContentForm>({ required: true });
 
 const bodyEditor = ref<InstanceType<typeof RichTextEditor> | null>(null);
 const picker = ref<InstanceType<typeof MediaPickerDialog> | null>(null);
+
+const domainOf = (address: string) => address.trim().toLowerCase().split('@')[1] ?? '';
+/** The domain of a From email that is not the email provider's; '' while it is being typed. */
+const otherDomain = computed(() => {
+  const domain = domainOf(content.value.from_email);
+  return props.defaultFrom && domain.includes('.') && !domain.endsWith('.') && domain !== domainOf(props.defaultFrom) ? domain : '';
+});
 
 const pickImage = async () => {
   const item = await picker.value?.pick();

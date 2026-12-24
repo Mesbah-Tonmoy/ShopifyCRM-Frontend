@@ -26,7 +26,27 @@ interface FooterProblem {
 const LINK = '{{unsubscribe_url}}';
 const ADDRESS = '{{postal_address}}';
 
+/** MailerLite's, in code that was made there. Mirrors CampaignFooter::ownLink(). */
+export const withOwnLink = (html: string): string => html.replace(/(?:\{|%7B)\s*(?:\$|%24)unsubscribe\s*(?:\}|%7D)/gi, LINK);
+
 const plain = (text: string) => text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');
+const wordsOf = (text: string) => text.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
+
+/** Every word of the address close together, in any order and with others between them. */
+const hasAddressWords = (text: string, address: string): boolean => {
+  const wanted = wordsOf(address);
+  const unique = [...new Set(wanted)];
+  const words = wordsOf(text);
+  return unique.length > 0 && words.some((word, at) => unique.includes(word) && unique.every((each) => words.slice(at, at + wanted.length * 2).includes(each)));
+};
+
+/** Its text, with a space between elements: "Dhaka<br>1213" is two words. */
+const textIn = (element: Element): string => {
+  const walker = element.ownerDocument.createTreeWalker(element, NodeFilter.SHOW_TEXT);
+  const parts: string[] = [];
+  while (walker.nextNode()) parts.push(walker.currentNode.textContent ?? '');
+  return parts.join(' ');
+};
 
 /** @param saved the address saved in the CRM, '' for none; null while it is not known */
 export const footerOf = (html: string, saved: string | null): FooterState => {
@@ -38,8 +58,9 @@ export const footerOf = (html: string, saved: string | null): FooterState => {
 
   if (saved === null) return { link, address: 'ok' };
   if (text.includes(ADDRESS)) return { link, address: saved ? 'ok' : 'unset' };
-  // Typed by hand, it may be spread over lines and have other commas.
-  return { link, address: plain(saved) && plain(text).includes(plain(saved)) ? 'ok' : 'none' };
+  // Typed by hand, it may be spread over lines, have other commas, or another order.
+  const typed = plain(saved) && (plain(text).includes(plain(saved)) || hasAddressWords(textIn(page.body), saved));
+  return { link, address: typed ? 'ok' : 'none' };
 };
 
 export const missingParts = ({ link, address }: FooterState): FooterPart[] => [...(link ? [] : ['unsubscribe' as const]), ...(address === 'none' ? ['address' as const] : [])];
@@ -50,7 +71,7 @@ export const footerProblem = (state: FooterState): FooterProblem | null => {
   const blocks = !state.link;
 
   if (parts.length > 1) {
-    return { parts, blocks, title: 'The code has no unsubscribe link and no postal address', why: 'Anti-spam laws ask for both. The email cannot be sent without the unsubscribe link.', button: 'Add a footer' };
+    return { parts, blocks, title: 'The code has no unsubscribe link, and we did not find your postal address', why: 'Anti-spam laws ask for both. The email cannot be sent without the unsubscribe link.', button: 'Add a footer' };
   }
   if (blocks) {
     return { parts, blocks, title: 'The code has no unsubscribe link', why: 'Anti-spam laws ask for one. The email cannot be sent without it.', button: 'Add unsubscribe link' };
@@ -118,6 +139,11 @@ const lastRow = (html: string): { at: number; columns: number } | null => {
 /** The code with these parts in it: next to what is there of a footer, or else as a small footer at the end. */
 export const withFooter = (html: string, parts: FooterPart[]): string => {
   if (!parts.length) return html;
+  if (parts.includes('unsubscribe')) {
+    // MailerLite's link is there: that one, and not a second.
+    const own = withOwnLink(html);
+    if (own !== html && footerOf(own, null).link) return withFooter(own, parts.filter((part) => part !== 'unsubscribe'));
+  }
   const lines = [
     ...(parts.length > 1 ? ["You're receiving this because your store uses {{app_names}}."] : []),
     ...(parts.includes('unsubscribe') ? [`${UNSUBSCRIBE_LINK} from these emails.`] : []),

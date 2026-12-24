@@ -43,7 +43,7 @@ export function useSpamCheck({ sendId, form, design, editor, step, aiAvailable, 
   let timer: number | undefined;
   let left = false;
 
-  const content = () => JSON.stringify([form.subject, form.preheader, form.from_name, form.reply_to].map((text) => text.trim()).concat(form.content_mode, sentHtml(form)));
+  const content = () => JSON.stringify([form.subject, form.preheader, form.from_name, form.from_email, form.reply_to].map((text) => text.trim()).concat(form.content_mode, sentHtml(form)));
 
   const check = computed(() => report.value?.check ?? null);
   const active = computed(() => starting.value || check.value?.status === 'queued' || check.value?.status === 'running');

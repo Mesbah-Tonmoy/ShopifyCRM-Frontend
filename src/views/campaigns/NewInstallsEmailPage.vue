@@ -40,6 +40,7 @@
               :design="design"
               :editor="editor"
               has-campaign
+              :default-from="settings?.from_email"
             />
             <StepFooter :busy="busy" :saving="busyAction === 'save'" next-label="Review" @save="saveDraft" @next="step = 'review'" />
           </Card>
@@ -234,6 +235,7 @@ const summary = computed(() => [
   { label: 'Subject', value: form.subject.trim(), empty: 'Not set' },
   { label: 'Preview text', value: form.preheader.trim(), empty: 'None' },
   { label: 'From name', value: form.from_name.trim(), empty: "The email provider's" },
+  { label: 'From email', value: form.from_email.trim() || settings.value?.from_email || '', empty: "The email provider's" },
   { label: 'Reply-to', value: form.reply_to.trim(), empty: "The email provider's" },
   { label: 'Content', value: edited.value ? 'Edited for the new installs' : 'As first sent', empty: '' },
   { label: 'Footer', value: editor.footerSummary, empty: 'None yet' },

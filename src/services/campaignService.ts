@@ -51,6 +51,8 @@ export interface EmailContent {
   subject: string | null;
   preheader: string | null;
   from_name: string | null;
+  /** Null is the email provider's own address. */
+  from_email: string | null;
   reply_to: string | null;
   /** Which is sent: what is written in the manual editor, or the design. */
   content_mode: ContentMode;
@@ -199,6 +201,7 @@ export interface Campaign {
   // Present on a single campaign (show, save), not in the list.
   preheader?: string | null;
   from_name?: string | null;
+  from_email?: string | null;
   reply_to?: string | null;
   content_mode?: ContentMode;
   template_html?: string | null;
@@ -504,6 +507,8 @@ export interface RecipientFilters {
 export interface CampaignSettings {
   /** Printed in every footer; null when none is set. */
   postal_address: string | null;
+  /** The email provider's address, for a campaign without one of its own. */
+  from_email: string;
   /** What a new campaign starts with. */
   tracking_defaults: CampaignTracking;
 }

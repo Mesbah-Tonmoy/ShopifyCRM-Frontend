@@ -1,7 +1,7 @@
 <template>
-  <AppAlert v-if="problem" :tone="problem.blocks && !compact ? 'danger' : 'warning'" :title="compact ? undefined : problem.title">
+  <AppAlert v-if="problem" :tone="problem.blocks && !compact ? 'danger' : 'warning'" :title="compact ? undefined : problem.title" :class="compact && '*:[svg]:translate-y-2'">
     <div :class="compact ? 'flex flex-wrap items-center gap-3' : undefined">
-      <p :class="compact ? 'mb-0! min-w-0 flex-[1_1_14rem]' : undefined">{{ compact ? `${problem.title}. ${problem.why}` : problem.why }}</p>
+      <p :class="compact ? 'mb-0! min-w-0 flex-[1_1_14rem] py-1.5' : undefined">{{ compact ? `${problem.title}. ${problem.why}` : problem.why }}</p>
       <div :class="cn('flex flex-wrap gap-2 text-foreground', !compact && 'mt-3')">
         <Button v-if="editor.canFix" variant="outline" size="sm" @click="editor.fix()">{{ problem.button }}</Button>
         <Button v-if="!compact" variant="ghost" size="sm" @click="emit('open')">Open code editor</Button>

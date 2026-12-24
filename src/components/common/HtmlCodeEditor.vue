@@ -20,8 +20,10 @@ const props = withDefaults(
     marks?: number[];
     /** For screen readers. */
     label?: string;
+    /** Changes text that is pasted or dropped, before it goes in. */
+    pasted?: (text: string) => string;
   }>(),
-  { readonly: false, marks: () => [], label: 'HTML code' },
+  { readonly: false, marks: () => [], label: 'HTML code', pasted: undefined },
 );
 /** Only what is typed or inserted here; not a change that came from outside. */
 const emit = defineEmits<{ 'update:modelValue': [text: string]; focus: [] }>();
@@ -82,6 +84,7 @@ onMounted(() => {
       marked,
       editable.of(EditorState.readOnly.of(props.readonly)),
       EditorView.lineWrapping,
+      EditorView.clipboardInputFilter.of((text) => props.pasted?.(text) ?? text),
       EditorView.contentAttributes.of({ 'aria-label': props.label }),
       EditorView.updateListener.of((update) => {
         if (update.docChanged && !update.transactions.some((transaction) => transaction.annotation(fromOutside))) emit('update:modelValue', update.state.doc.toString());

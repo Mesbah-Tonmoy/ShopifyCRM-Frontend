@@ -30,6 +30,7 @@
             :design="design"
             :editor="editor"
             :has-campaign="!isNew"
+            :default-from="settings?.from_email"
           >
             <Field :data-invalid="!!errors.name || undefined">
               <FieldLabel for="campaign-name">Campaign name</FieldLabel>
@@ -277,6 +278,7 @@ const summary = computed(() => [
   { label: 'Subject', value: form.subject.trim(), empty: 'Not set' },
   { label: 'Preview text', value: form.preheader.trim(), empty: 'None' },
   { label: 'From name', value: form.from_name.trim(), empty: "The email provider's" },
+  { label: 'From email', value: form.from_email.trim() || settings.value?.from_email || '', empty: "The email provider's" },
   { label: 'Reply-to', value: form.reply_to.trim(), empty: "The email provider's" },
   { label: 'Audience', value: audienceText.value, empty: 'No apps picked' },
   {
@@ -420,7 +422,7 @@ const payload = (): CampaignInput => ({
 
 /** Open the step that holds the first problem. */
 const openErrorStep = () => {
-  step.value = errors.name || errors.subject || errors.preheader || errors.body_html || errors.from_name || errors.reply_to
+  step.value = errors.name || errors.subject || errors.preheader || errors.body_html || errors.from_name || errors.from_email || errors.reply_to
     ? 'content'
     : errors.audience ? 'audience' : errors.new_installs ? 'review' : step.value;
 };
